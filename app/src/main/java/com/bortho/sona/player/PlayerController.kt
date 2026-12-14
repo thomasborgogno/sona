@@ -1,0 +1,430 @@
+package com.bortho.sona.player
+
+import com.bortho.sona.analysis.Beat
+import com.bortho.sona.audio.engine.AudioEngine
+import com.bortho.sona.audio.engine.EngineTrack
+import com.bortho.sona.audio.framesToMs
+import com.bortho.sona.audio.msToFrames
+import com.bortho.sona.data.BandEntity
+import com.bortho.sona.data.PcmCache
+import com.bortho.sona.data.Roles
+import com.bortho.sona.data.SectionEntity
+import com.bortho.sona.data.SettingsRepository
+import com.bortho.sona.data.SonaRepository
+import com.bortho.sona.data.SongEntity
+import com.bortho.sona.data.SongStatus
+import com.bortho.sona.data.barsBefore
+import com.bortho.sona.data.beatIntervalAt
+import com.bortho.sona.data.beats
+import com.bortho.sona.data.endOf
+import com.bortho.sona.domain.Stem
+import com.bortho.sona.domain.StemLayout
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+import javax.inject.Singleton
+
+enum class PlayMode { IDLE, SINGLE, SHOW, FOCUS, REVIEW }
+
+/** A stretch of a song played in focus/review mode: [startMs, endMs) including pre-roll. */
+data class Segment(val songId: Long, val songTitle: String, val sectionId: Long, val sectionName: String, val startMs: Long, val sectionStartMs: Long, val endMs: Long)
+
+data class SpeedTrainerState(val currentPercent: Int, val targetPercent: Int, val stepPercent: Int, val repsPerStep: Int, val repsDone: Int)
+
+data class PlayerState(
+    val mode: PlayMode = PlayMode.IDLE,
+    val bandId: Long? = null,
+    val song: SongEntity? = null,
+    val sections: List<SectionEntity> = emptyList(),
+    val loading: Boolean = false,
+    val isPlaying: Boolean = false,
+    val positionMs: Long = 0,
+    val durationMs: Long = 0,
+    val sectionIndex: Int = -1,
+    val loop: Pair<Long, Long>? = null,
+    val loopCount: Int = 0,
+    val speedTrainer: SpeedTrainerState? = null,
+    val countInEnabled: Boolean = true,
+    // show mode
+    val showIndex: Int = 0,
+    val showCount: Int = 0,
+    val pauseRemainingSec: Int? = null,
+    val pauseNote: String = "",
+    val nextTitle: String? = null,
+    // focus / review
+    val segment: Segment? = null,
+    val segmentIndex: Int = 0,
+    val segmentCount: Int = 0,
+    val awaitingRating: Boolean = false,
+    val finished: Boolean = false,
+    val error: String? = null,
+)
+
+@Singleton
+class PlayerController @Inject constructor(
+    private val engine: AudioEngine,
+    private val repo: SonaRepository,
+    private val cache: PcmCache,
+    private val settings: SettingsRepository,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val _state = MutableStateFlow(PlayerState())
+    val state: StateFlow<PlayerState> = _state.asStateFlow()
+
+    private var ticker: Job? = null
+    private var observer: Job? = null
+    private var modeJob: Job? = null
+    /** Waits for the end of the current song/segment; always replaced (never cancels itself). */
+    private var waitJob: Job? = null
+    private var band: BandEntity? = null
+    private var loaded: LoadedSong? = null
+    private var showSongs: List<SongEntity> = emptyList()
+    private var segments: List<Segment> = emptyList()
+    private var fadingOut = false
+
+    private data class LoadedSong(val song: SongEntity, val stems: Set<Stem>, val offsetMs: Long, val beats: List<Beat>)
+
+    // ------------------------------------------------------------------ public API
+
+    /** Opens a song for practice (single mode) without starting playback. */
+    fun openSong(songId: Long) = startMode(PlayMode.SINGLE) {
+        loadSong(songId) ?: return@startMode
+    }
+
+    fun startShow(bandId: Long, fromSongId: Long? = null) = startMode(PlayMode.SHOW) {
+        showSongs = repo.songs(bandId).filter { it.status == SongStatus.READY }
+        if (showSongs.isEmpty()) return@startMode fail("Nessun brano pronto nella scaletta")
+        val start = fromSongId?.let { id -> showSongs.indexOfFirst { it.id == id }.coerceAtLeast(0) } ?: 0
+        playShowSong(start)
+    }
+
+    /** Focus mode: only the difficult sections of the whole setlist, in order, with pre-roll and fades. */
+    fun startFocus(bandId: Long, maxMastery: Int = 2) = startMode(PlayMode.FOCUS) {
+        segments = buildSegments(bandId) { it.difficult && it.mastery <= maxMastery }
+        if (segments.isEmpty()) return@startMode fail("Nessuna sezione difficile da studiare")
+        playSegment(0)
+    }
+
+    /** Smart review: difficult sections due for review first, weakest first; the user rates each one. */
+    fun startReview(bandId: Long) = startMode(PlayMode.REVIEW) {
+        val now = System.currentTimeMillis()
+        val all = buildSegments(bandId) { it.difficult }
+        val sections = repo.bandSections(bandId).associateBy { it.id }
+        val due = all.filter { (sections[it.sectionId]?.srsDueAt ?: 0) <= now }.ifEmpty { all }
+        segments = due.sortedWith(compareBy({ sections[it.sectionId]?.mastery ?: 0 }, { sections[it.sectionId]?.srsDueAt ?: 0 }))
+        if (segments.isEmpty()) return@startMode fail("Nessuna sezione difficile da ripassare")
+        playSegment(0)
+    }
+
+    fun togglePlay() {
+        val s = _state.value
+        if (s.loading || loaded == null) return
+        if (s.pauseRemainingSec != null) { skipPause(); return }
+        if (engine.isPlaying) engine.pause() else play()
+        tickNow()
+    }
+
+    fun play() {
+        val l = loaded ?: return
+        val b = band
+        val beats = if (_state.value.countInEnabled && b != null && b.countInBeats > 0 && _state.value.mode == PlayMode.SINGLE) b.countInBeats else 0
+        val interval = msToFrames(l.beats.beatIntervalAt(framesToMs(engine.positionFrames)))
+        if (engine.masterGain < 1f) engine.fadeMaster(1f, 10)
+        engine.play(beats, interval)
+    }
+
+    fun pause() { engine.pause(); tickNow() }
+
+    fun seekTo(ms: Long) {
+        engine.seekTo(msToFrames(ms.coerceIn(0, _state.value.durationMs)))
+        tickNow()
+    }
+
+    fun seekToSection(index: Int) {
+        _state.value.sections.getOrNull(index)?.let { seekTo(it.startMs) }
+    }
+
+    fun setCountIn(enabled: Boolean) = _state.update { it.copy(countInEnabled = enabled) }
+
+    /** Loops a time range (a section, several sections, or A-B). */
+    fun setLoop(startMs: Long, endMs: Long) {
+        if (endMs - startMs < 200) return
+        engine.setLoop(msToFrames(startMs), msToFrames(endMs))
+        _state.update { it.copy(loop = startMs to endMs, loopCount = 0) }
+        val pos = framesToMs(engine.positionFrames)
+        if (pos < startMs || pos >= endMs) seekTo(startMs)
+    }
+
+    fun clearLoop() {
+        engine.clearLoop()
+        _state.update { it.copy(loop = null, speedTrainer = null) }
+        loaded?.let { engine.setSpeed(it.song.speed) }
+    }
+
+    /** Speed trainer on the current loop: starts slow and speeds up every N repetitions up to the target. */
+    fun startSpeedTrainer() = scope.launch {
+        val st = settings.current().speedTrainer
+        if (_state.value.loop == null) return@launch
+        engine.setSpeed(st.startPercent / 100f)
+        _state.update { it.copy(speedTrainer = SpeedTrainerState(st.startPercent, st.targetPercent, st.stepPercent, st.repsPerStep, 0)) }
+        seekTo(_state.value.loop!!.first)
+    }
+
+    fun stopSpeedTrainer() {
+        _state.update { it.copy(speedTrainer = null) }
+        loaded?.let { engine.setSpeed(it.song.speed) }
+    }
+
+    fun nextInMode() = scope.launch {
+        when (_state.value.mode) {
+            PlayMode.SHOW -> if (_state.value.showIndex + 1 < showSongs.size) playShowSong(_state.value.showIndex + 1)
+            PlayMode.FOCUS, PlayMode.REVIEW -> if (_state.value.segmentIndex + 1 < segments.size) playSegment(_state.value.segmentIndex + 1)
+            else -> {}
+        }
+    }
+
+    fun previousInMode() = scope.launch {
+        when (_state.value.mode) {
+            PlayMode.SHOW -> playShowSong((_state.value.showIndex - 1).coerceAtLeast(0))
+            PlayMode.FOCUS, PlayMode.REVIEW -> playSegment((_state.value.segmentIndex - 1).coerceAtLeast(0))
+            else -> {}
+        }
+    }
+
+    fun skipPause() = scope.launch {
+        if (_state.value.mode == PlayMode.SHOW && _state.value.pauseRemainingSec != null) {
+            waitJob?.cancel()
+            playShowSong(_state.value.showIndex + 1)
+        }
+    }
+
+    /** Review rating for the current segment: 0 = da rifare, 1 = incerta, 2 = sicura. */
+    fun rate(rating: Int) = scope.launch {
+        val seg = _state.value.segment ?: return@launch
+        repo.bandSections(_state.value.bandId ?: return@launch).firstOrNull { it.id == seg.sectionId }?.let { repo.rateSection(it, rating) }
+        _state.update { it.copy(awaitingRating = false) }
+        if (_state.value.segmentIndex + 1 < segments.size) playSegment(_state.value.segmentIndex + 1)
+        else _state.update { it.copy(finished = true) }
+    }
+
+    fun replaySegment() = scope.launch { playSegment(_state.value.segmentIndex) }
+
+    fun stop() {
+        modeJob?.cancel(); waitJob?.cancel(); ticker?.cancel(); observer?.cancel()
+        engine.pause()
+        engine.unload()
+        loaded = null
+        _state.value = PlayerState()
+    }
+
+    // ------------------------------------------------------------------ internals
+
+    private fun startMode(mode: PlayMode, block: suspend () -> Unit) {
+        modeJob?.cancel()
+        waitJob?.cancel()
+        engine.pause()
+        engine.clearLoop()
+        _state.value = PlayerState(mode = mode, loading = true)
+        modeJob = scope.launch {
+            try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { fail(e.message ?: "Errore") }
+        }
+        ensureTicker()
+    }
+
+    private fun fail(message: String) = _state.update { it.copy(loading = false, error = message) }
+
+    /** Loads a song into the engine (if not already loaded) and keeps its mix in sync with DB edits. */
+    private suspend fun loadSong(songId: Long): SongEntity? {
+        val song = repo.song(songId) ?: return null.also { fail("Brano non trovato") }
+        if (song.status != SongStatus.READY) return null.also { fail("Il brano non è ancora pronto") }
+        band = repo.band(song.bandId)
+        val sections = repo.sections(songId)
+        _state.update { it.copy(loading = true, bandId = song.bandId, song = song, sections = sections, durationMs = song.durationMs) }
+        if (loaded?.song?.id != songId) loadTracks(song)
+        applyMix(song, sections)
+        _state.update { it.copy(loading = false, error = null) }
+        observeSong(songId)
+        return song
+    }
+
+    private suspend fun loadTracks(song: SongEntity, keepPosition: Boolean = false) {
+        val pos = engine.positionFrames
+        val wasPlaying = engine.isPlaying
+        val tracks = mutableListOf<EngineTrack>()
+        val stems = mutableSetOf<Stem>()
+        for (stem in Stem.entries) {
+            val pcm = cache.get(song.id, stem) ?: continue
+            val offset = if (stem == Stem.CLICK || stem == Stem.COUNTER) msToFrames(song.inEarOffsetMs) else 0
+            tracks += EngineTrack(stem.ordinal, pcm, offset)
+            stems += stem
+        }
+        engine.load(tracks, msToFrames(song.durationMs))
+        val beats = song.beats()
+        engine.setBeatGrid(LongArray(beats.size) { msToFrames(beats[it].timeMs) }, IntArray(beats.size) { beats[it].beatInBar })
+        loaded = LoadedSong(song, stems, song.inEarOffsetMs, beats)
+        if (keepPosition) {
+            engine.seekTo(pos)
+            if (wasPlaying) engine.play()
+        }
+    }
+
+    /** Gains, section-role automation, speed, pitch and metronome from the DB state. */
+    private fun applyMix(song: SongEntity, sections: List<SectionEntity>) {
+        val b = band ?: return
+        engine.setTrackGain(Stem.REST.ordinal, song.gainRest)
+        engine.setTrackGain(Stem.GUITAR.ordinal, song.gainGuitar)
+        engine.setTrackGain(Stem.LEAD.ordinal, song.gainLead)
+        engine.setTrackGain(Stem.RHYTHM.ordinal, song.gainRhythm)
+        engine.setTrackGain(Stem.CLICK.ordinal, song.gainClick)
+        engine.setTrackGain(Stem.COUNTER.ordinal, song.gainCounter)
+        val layout = song.stemLayout ?: StemLayout.SINGLE_GUITAR
+        val guitarStems = if (layout == StemLayout.SINGLE_GUITAR) listOf(Stem.GUITAR) else listOf(Stem.LEAD, Stem.RHYTHM)
+        val starts = LongArray(sections.size.coerceAtLeast(1)) { if (sections.isEmpty()) 0 else msToFrames(sections[it].startMs) }
+        for (stem in guitarStems) {
+            val gains = FloatArray(starts.size) { i ->
+                // Default: all guitars muted.
+                if (sections.isEmpty()) 0f
+                else Roles.stemGains(sections[i].role, layout)[stem] ?: 0f
+            }
+            engine.setTrackAutomation(stem.ordinal, starts, gains)
+        }
+        if (_state.value.speedTrainer == null) engine.setSpeed(song.speed)
+        engine.setPitchSemitones(song.pitchSemitones)
+        engine.setMetronome(song.metronomeOn, song.metronomeGain)
+    }
+
+    /** Re-applies edits made while the song is loaded (roles, volumes, offset, speed...). */
+    private fun observeSong(songId: Long) {
+        observer?.cancel()
+        observer = scope.launch {
+            combine(repo.observeSong(songId).filterNotNull(), repo.observeSections(songId)) { s, sec -> s to sec }.collect { (song, sections) ->
+                val l = loaded ?: return@collect
+                if (l.song.id != songId) return@collect
+                val stemsNow = Stem.entries.filter { cache.get(song.id, it) != null }.toSet()
+                if (song.inEarOffsetMs != l.offsetMs || stemsNow != l.stems || song.beatsJson != l.song.beatsJson) loadTracks(song, keepPosition = true)
+                else loaded = l.copy(song = song)
+                band = repo.band(song.bandId)
+                applyMix(song, sections)
+                _state.update { it.copy(song = song, sections = sections) }
+            }
+        }
+    }
+
+    private suspend fun playShowSong(index: Int) {
+        waitJob?.cancel()
+        if (index >= showSongs.size) { engine.pause(); _state.update { it.copy(finished = true, pauseRemainingSec = null) }; return }
+        _state.update { it.copy(showIndex = index, showCount = showSongs.size, pauseRemainingSec = null, nextTitle = showSongs.getOrNull(index + 1)?.title) }
+        val song = loadSong(showSongs[index].id) ?: return
+        engine.clearLoop()
+        engine.seekTo(0)
+        engine.fadeMaster(1f, 10)
+        val b = band
+        val beats = loaded?.beats.orEmpty()
+        engine.play(b?.countInBeats ?: 0, msToFrames(beats.beatIntervalAt(beats.firstOrNull()?.timeMs ?: 0)))
+        // When the song ends: pause with countdown and transition note, then the next one.
+        waitJob = scope.launch {
+            while (isActive && !engine.reachedEnd) delay(100)
+            if (!isActive) return@launch
+            val next = showSongs.getOrNull(index + 1)
+            if (next == null) { _state.update { it.copy(finished = true) }; return@launch }
+            val pause = song.customPauseSec ?: (b?.defaultPauseSec ?: 0)
+            // Pre-decode the next song while waiting.
+            launch { Stem.entries.forEach { cache.get(next.id, it) } }
+            for (left in pause downTo 1) {
+                _state.update { it.copy(pauseRemainingSec = left, pauseNote = song.transitionNote, nextTitle = next.title) }
+                delay(1000)
+            }
+            scope.launch { playShowSong(index + 1) }
+        }
+    }
+
+    private suspend fun buildSegments(bandId: Long, filter: (SectionEntity) -> Boolean): List<Segment> {
+        val b = repo.band(bandId) ?: return emptyList()
+        band = b
+        val sections = repo.bandSections(bandId).groupBy { it.songId }
+        val out = mutableListOf<Segment>()
+        for (song in repo.songs(bandId).filter { it.status == SongStatus.READY }) {
+            val list = sections[song.id].orEmpty()
+            val beats = song.beats()
+            list.forEachIndexed { i, sec ->
+                if (!filter(sec)) return@forEachIndexed
+                val start = beats.barsBefore(sec.startMs, b.prerollBars)
+                out += Segment(song.id, song.title, sec.id, sec.name, start, sec.startMs, list.endOf(i, song.durationMs))
+            }
+        }
+        return out
+    }
+
+    private suspend fun playSegment(index: Int) {
+        waitJob?.cancel()
+        val seg = segments.getOrNull(index) ?: run { _state.update { it.copy(finished = true) }; engine.pause(); return }
+        val b = band
+        val fade = b?.fadeMs ?: 1500
+        if (engine.isPlaying) { engine.fadeMaster(0f, fade / 2); delay(fade / 2L) }
+        engine.pause()
+        _state.update { it.copy(segment = seg, segmentIndex = index, segmentCount = segments.size, awaitingRating = false, finished = false) }
+        loadSong(seg.songId) ?: return
+        _state.update { it.copy(segment = seg, segmentIndex = index, segmentCount = segments.size) }
+        engine.clearLoop()
+        engine.seekTo(msToFrames(seg.startMs))
+        engine.fadeMaster(0f, 0)
+        engine.play()
+        engine.fadeMaster(1f, fade)
+        fadingOut = false
+        // Fade out before the end of the segment, then move on (focus) or ask for a rating (review).
+        waitJob = scope.launch {
+            val mode = _state.value.mode
+            while (isActive) {
+                val pos = framesToMs(engine.positionFrames)
+                val speed = loaded?.song?.speed ?: 1f
+                val fadeSourceMs = (fade * speed).toLong()
+                if (!fadingOut && pos >= seg.endMs - fadeSourceMs) { engine.fadeMaster(0f, fade); fadingOut = true }
+                if (pos >= seg.endMs || engine.reachedEnd) break
+                delay(30)
+            }
+            if (!isActive) return@launch
+            engine.pause()
+            if (mode == PlayMode.REVIEW) _state.update { it.copy(awaitingRating = true) }
+            else {
+                delay(400)
+                scope.launch { playSegment(index + 1) }
+            }
+        }
+    }
+
+    private fun ensureTicker() {
+        if (ticker?.isActive == true) return
+        ticker = scope.launch {
+            while (isActive) { tickNow(); delay(33) }
+        }
+    }
+
+    private fun tickNow() {
+        val pos = framesToMs(engine.positionFrames)
+        _state.update { s ->
+            val idx = s.sections.indexOfLast { it.startMs <= pos }
+            var trainer = s.speedTrainer
+            val loops = engine.loopCount
+            if (trainer != null && loops != s.loopCount) {
+                val reps = trainer.repsDone + (loops - s.loopCount).coerceAtLeast(0)
+                trainer = if (reps >= trainer.repsPerStep && trainer.currentPercent < trainer.targetPercent) {
+                    val next = (trainer.currentPercent + trainer.stepPercent).coerceAtMost(trainer.targetPercent)
+                    engine.setSpeed(next / 100f)
+                    trainer.copy(currentPercent = next, repsDone = 0)
+                } else trainer.copy(repsDone = reps)
+            }
+            s.copy(positionMs = pos, isPlaying = engine.isPlaying, sectionIndex = idx, loopCount = loops, speedTrainer = trainer)
+        }
+    }
+}

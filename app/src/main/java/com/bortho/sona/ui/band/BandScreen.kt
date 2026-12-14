@@ -1,0 +1,304 @@
+package com.bortho.sona.ui.band
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.TheaterComedy
+import androidx.compose.material.icons.filled.Whatshot
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.bortho.sona.data.BandEntity
+import com.bortho.sona.data.SectionEntity
+import com.bortho.sona.data.SonaRepository
+import com.bortho.sona.data.SongEntity
+import com.bortho.sona.data.SongStatus
+import com.bortho.sona.data.pauseSec
+import com.bortho.sona.player.PlayMode
+import com.bortho.sona.ui.common.ConfirmDialog
+import com.bortho.sona.ui.common.TextInputDialog
+import com.bortho.sona.ui.common.formatDuration
+import com.bortho.sona.ui.common.formatTime
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
+import javax.inject.Inject
+
+@HiltViewModel
+class BandViewModel @Inject constructor(private val repo: SonaRepository) : ViewModel() {
+    private var bandId = -1L
+    lateinit var band: StateFlow<BandEntity?>
+    lateinit var songs: StateFlow<List<SongEntity>>
+    lateinit var sections: StateFlow<List<SectionEntity>>
+
+    fun init(id: Long) {
+        if (bandId == id) return
+        bandId = id
+        band = repo.observeBand(id).stateIn(viewModelScope, SharingStarted.Eagerly, null)
+        songs = repo.observeSongs(id).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        sections = repo.observeBandSections(id).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    }
+
+    fun import(uris: List<Uri>) = viewModelScope.launch { repo.importSongs(bandId, uris) }
+    fun reorder(ids: List<Long>) = viewModelScope.launch { repo.reorder(bandId, ids) }
+    fun rename(song: SongEntity, title: String) = viewModelScope.launch { repo.updateSong(song.copy(title = title.trim())) }
+    fun delete(song: SongEntity) = viewModelScope.launch { repo.deleteSong(song) }
+    fun reprocess(song: SongEntity) = viewModelScope.launch { repo.reprocess(song.id) }
+    fun cancel(song: SongEntity) = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { repo.cancelProcessing(song.id) }
+    fun saveBand(b: BandEntity) = viewModelScope.launch { repo.updateBand(b) }
+    fun deleteBand(onDone: () -> Unit) = viewModelScope.launch { band.value?.let { repo.deleteBand(it) }; onDone() }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun BandScreen(
+    bandId: Long,
+    onBack: () -> Unit,
+    onOpenSong: (Long) -> Unit,
+    onPractice: (PlayMode, Int, Long?) -> Unit,
+    onTuner: () -> Unit,
+    vm: BandViewModel = hiltViewModel(),
+) {
+    vm.init(bandId)
+    val band by vm.band.collectAsState()
+    val songs by vm.songs.collectAsState()
+    val sections by vm.sections.collectAsState()
+    var editingBand by remember { mutableStateOf(false) }
+    var deletingBand by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<SongEntity?>(null) }
+    var deleting by remember { mutableStateOf<SongEntity?>(null) }
+    var focusDialog by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+
+    // Local copy for smooth drag & drop; persisted on drop.
+    var order by remember { mutableStateOf(songs) }
+    LaunchedEffect(songs) { order = songs }
+    val listState = rememberLazyListState()
+    val reorderState = rememberReorderableLazyListState(listState) { from, to ->
+        val headerCount = 1
+        val f = from.index - headerCount
+        val t = to.index - headerCount
+        if (f in order.indices && t in order.indices) order = order.toMutableList().apply { add(t, removeAt(f)) }
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) vm.import(uris) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(band?.name ?: "") },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro") } },
+                actions = {
+                    IconButton(onClick = onTuner) { Icon(Icons.Default.GraphicEq, "Accordatore") }
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Altro") }
+                    DropdownMenu(menu, { menu = false }) {
+                        DropdownMenuItem(text = { Text("Impostazioni band") }, leadingIcon = { Icon(Icons.Default.Settings, null) }, onClick = { menu = false; editingBand = true })
+                        DropdownMenuItem(text = { Text("Elimina band") }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { menu = false; deletingBand = true })
+                    }
+                },
+            )
+        },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(onClick = { picker.launch(arrayOf("audio/*", "video/*")) }, icon = { Icon(Icons.Default.Add, null) }, text = { Text("Aggiungi brani") })
+        },
+    ) { padding ->
+        val b = band ?: return@Scaffold
+        val ready = songs.filter { it.status == SongStatus.READY }
+        val totalMs = songs.sumOf { it.durationMs } + songs.dropLast(1).sumOf { it.pauseSec(b) * 1000L }
+        val difficult = sections.count { it.difficult }
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item(key = "header") {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                    Column(Modifier.padding(16.dp).fillMaxWidth()) {
+                        Text("${songs.size} ${if (songs.size == 1) "brano" else "brani"} · durata stimata ${formatDuration(totalMs)}", style = MaterialTheme.typography.titleMedium)
+                        Text("Pausa tra i brani: ${b.defaultPauseSec} s · $difficult sezioni difficili", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(12.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton(enabled = ready.isNotEmpty(), onClick = { onPractice(PlayMode.SHOW, 2, null) }) {
+                                Icon(Icons.Default.TheaterComedy, null); Spacer(Modifier.width(8.dp)); Text("Show completo")
+                            }
+                            FilledTonalButton(enabled = difficult > 0, onClick = { focusDialog = true }) {
+                                Icon(Icons.Default.Whatshot, null); Spacer(Modifier.width(8.dp)); Text("Studio concentrato")
+                            }
+                            FilledTonalButton(enabled = difficult > 0, onClick = { onPractice(PlayMode.REVIEW, 2, null) }) {
+                                Icon(Icons.Default.Psychology, null); Spacer(Modifier.width(8.dp)); Text("Ripasso intelligente")
+                            }
+                        }
+                    }
+                }
+            }
+            items(order, key = { it.id }) { song ->
+                ReorderableItem(reorderState, key = song.id) { dragging ->
+                    SongRow(
+                        index = order.indexOf(song) + 1,
+                        song = song,
+                        difficult = sections.count { it.songId == song.id && it.difficult },
+                        elevated = dragging,
+                        handle = {
+                            Icon(
+                                Icons.Default.DragHandle, "Trascina",
+                                modifier = Modifier.draggableHandle(onDragStopped = { vm.reorder(order.map { it.id }) }).padding(8.dp),
+                            )
+                        },
+                        onClick = { if (song.status == SongStatus.READY) onOpenSong(song.id) },
+                        onPlayFrom = { onPractice(PlayMode.SHOW, 2, song.id) },
+                        onRename = { renaming = song },
+                        onDelete = { deleting = song },
+                        onReprocess = { vm.reprocess(song) },
+                        onCancel = { vm.cancel(song) },
+                    )
+                }
+            }
+        }
+    }
+
+    if (editingBand) band?.let { BandEditDialog(it, onDismiss = { editingBand = false }) { nb -> vm.saveBand(nb); editingBand = false } }
+    if (deletingBand) ConfirmDialog("Eliminare la band?", "Verranno eliminati tutti i brani e le tracce audio.", onDismiss = { deletingBand = false }) { deletingBand = false; vm.deleteBand(onBack) }
+    renaming?.let { s -> TextInputDialog("Rinomina brano", s.title, onDismiss = { renaming = null }) { vm.rename(s, it); renaming = null } }
+    deleting?.let { s -> ConfirmDialog("Eliminare \"${s.title}\"?", "Le tracce audio e le sezioni del brano verranno eliminate.", onDismiss = { deleting = null }) { vm.delete(s); deleting = null } }
+    if (focusDialog) {
+        AlertDialog(
+            onDismissRequest = { focusDialog = false },
+            title = { Text("Studio concentrato") },
+            text = { Text("Riproduce in ordine solo le sezioni difficili di tutta la scaletta, con pre-roll e dissolvenze. Quali sezioni?") },
+            confirmButton = {
+                Column(horizontalAlignment = Alignment.End) {
+                    TextButton(onClick = { focusDialog = false; onPractice(PlayMode.FOCUS, 2, null) }) { Text("Tutte le difficili") }
+                    TextButton(onClick = { focusDialog = false; onPractice(PlayMode.FOCUS, 1, null) }) { Text("Escludi le sicure") }
+                    TextButton(onClick = { focusDialog = false; onPractice(PlayMode.FOCUS, 0, null) }) { Text("Solo da studiare") }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SongRow(
+    index: Int,
+    song: SongEntity,
+    difficult: Int,
+    elevated: Boolean,
+    handle: @Composable () -> Unit,
+    onClick: () -> Unit,
+    onPlayFrom: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onReprocess: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (elevated) 8.dp else 0.dp),
+    ) {
+        Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("$index", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.widthIn(min = 28.dp))
+            Column(Modifier.weight(1f)) {
+                Text(song.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val info = when (song.status) {
+                    SongStatus.READY -> listOfNotNull(
+                        formatTime(song.durationMs),
+                        song.bpm?.let { "%.0f BPM".format(it) },
+                        song.keyName,
+                        if (difficult > 0) "$difficult difficili" else null,
+                        if (song.hasClick) "click" else null,
+                    ).joinToString(" · ")
+                    SongStatus.ERROR -> "Errore: ${song.statusMessage ?: ""}"
+                    SongStatus.QUEUED, SongStatus.NEW -> "In coda per l'elaborazione"
+                    SongStatus.PROCESSING -> song.statusMessage ?: "Elaborazione…"
+                }
+                Text(
+                    info, style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                    color = if (song.status == SongStatus.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (song.status == SongStatus.PROCESSING) {
+                    Spacer(Modifier.height(4.dp))
+                    LinearProgressIndicator(progress = { song.progress }, modifier = Modifier.fillMaxWidth())
+                }
+            }
+            if (song.status == SongStatus.ERROR) Icon(Icons.Default.ErrorOutline, null, tint = MaterialTheme.colorScheme.error)
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Azioni") }
+                DropdownMenu(menu, { menu = false }) {
+                    if (song.status == SongStatus.READY) DropdownMenuItem(text = { Text("Show da qui") }, leadingIcon = { Icon(Icons.Default.PlayArrow, null) }, onClick = { menu = false; onPlayFrom() })
+                    DropdownMenuItem(text = { Text("Rinomina") }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { menu = false; onRename() })
+                    if (song.status == SongStatus.READY || song.status == SongStatus.ERROR) {
+                        DropdownMenuItem(text = { Text("Rielabora separazione") }, leadingIcon = { Icon(Icons.Default.Refresh, null) }, onClick = { menu = false; onReprocess() })
+                    }
+                    if (song.status == SongStatus.QUEUED || song.status == SongStatus.PROCESSING) {
+                        DropdownMenuItem(text = { Text("Annulla elaborazione") }, leadingIcon = { Icon(Icons.Default.Close, null) }, onClick = { menu = false; onCancel() })
+                    }
+                    DropdownMenuItem(text = { Text("Elimina") }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { menu = false; onDelete() })
+                }
+            }
+            handle()
+        }
+    }
+}

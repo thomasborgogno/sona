@@ -1,0 +1,379 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "5939dd9b392133ae0fdbdcf4be5bb290",
+    "entities": [
+      {
+        "tableName": "bands",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `guitarMode` TEXT NOT NULL, `otherGuitarist` TEXT NOT NULL, `defaultPauseSec` INTEGER NOT NULL, `separationEngine` TEXT NOT NULL, `countInBeats` INTEGER NOT NULL, `prerollBars` INTEGER NOT NULL, `fadeMs` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "guitarMode",
+            "columnName": "guitarMode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "otherGuitarist",
+            "columnName": "otherGuitarist",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "defaultPauseSec",
+            "columnName": "defaultPauseSec",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "separationEngine",
+            "columnName": "separationEngine",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "countInBeats",
+            "columnName": "countInBeats",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "prerollBars",
+            "columnName": "prerollBars",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fadeMs",
+            "columnName": "fadeMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "songs",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `bandId` INTEGER NOT NULL, `position` INTEGER NOT NULL, `title` TEXT NOT NULL, `durationMs` INTEGER NOT NULL, `status` TEXT NOT NULL, `statusMessage` TEXT, `progress` REAL NOT NULL, `stemLayout` TEXT, `bpm` REAL, `keyName` TEXT, `beatsJson` TEXT, `speed` REAL NOT NULL, `pitchSemitones` REAL NOT NULL, `transitionNote` TEXT NOT NULL, `customPauseSec` INTEGER, `hasClick` INTEGER NOT NULL, `hasCounter` INTEGER NOT NULL, `inEarOffsetMs` INTEGER NOT NULL, `gainRest` REAL NOT NULL, `gainGuitar` REAL NOT NULL, `gainLead` REAL NOT NULL, `gainRhythm` REAL NOT NULL, `gainClick` REAL NOT NULL, `gainCounter` REAL NOT NULL, `metronomeOn` INTEGER NOT NULL, `metronomeGain` REAL NOT NULL, `createdAt` INTEGER NOT NULL, FOREIGN KEY(`bandId`) REFERENCES `bands`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bandId",
+            "columnName": "bandId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "position",
+            "columnName": "position",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "durationMs",
+            "columnName": "durationMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "statusMessage",
+            "columnName": "statusMessage",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "progress",
+            "columnName": "progress",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "stemLayout",
+            "columnName": "stemLayout",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "bpm",
+            "columnName": "bpm",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "keyName",
+            "columnName": "keyName",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "beatsJson",
+            "columnName": "beatsJson",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "speed",
+            "columnName": "speed",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pitchSemitones",
+            "columnName": "pitchSemitones",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "transitionNote",
+            "columnName": "transitionNote",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "customPauseSec",
+            "columnName": "customPauseSec",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "hasClick",
+            "columnName": "hasClick",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hasCounter",
+            "columnName": "hasCounter",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "inEarOffsetMs",
+            "columnName": "inEarOffsetMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "gainRest",
+            "columnName": "gainRest",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "gainGuitar",
+            "columnName": "gainGuitar",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "gainLead",
+            "columnName": "gainLead",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "gainRhythm",
+            "columnName": "gainRhythm",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "gainClick",
+            "columnName": "gainClick",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "gainCounter",
+            "columnName": "gainCounter",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "metronomeOn",
+            "columnName": "metronomeOn",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "metronomeGain",
+            "columnName": "metronomeGain",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_songs_bandId",
+            "unique": false,
+            "columnNames": [
+              "bandId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_songs_bandId` ON `${TABLE_NAME}` (`bandId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "bands",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "bandId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "sections",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `songId` INTEGER NOT NULL, `startMs` INTEGER NOT NULL, `name` TEXT NOT NULL, `role` TEXT NOT NULL, `difficult` INTEGER NOT NULL, `mastery` INTEGER NOT NULL, `srsDueAt` INTEGER NOT NULL, `srsIntervalDays` REAL NOT NULL, `srsReps` INTEGER NOT NULL, FOREIGN KEY(`songId`) REFERENCES `songs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "songId",
+            "columnName": "songId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startMs",
+            "columnName": "startMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "role",
+            "columnName": "role",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "difficult",
+            "columnName": "difficult",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mastery",
+            "columnName": "mastery",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "srsDueAt",
+            "columnName": "srsDueAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "srsIntervalDays",
+            "columnName": "srsIntervalDays",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "srsReps",
+            "columnName": "srsReps",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_sections_songId",
+            "unique": false,
+            "columnNames": [
+              "songId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_sections_songId` ON `${TABLE_NAME}` (`songId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "songs",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "songId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '5939dd9b392133ae0fdbdcf4be5bb290')"
+    ]
+  }
+}

@@ -1,0 +1,127 @@
+package com.bortho.sona.ui.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.bortho.sona.data.AppSettings
+import com.bortho.sona.data.SettingsRepository
+import com.bortho.sona.data.SpeedTrainerSettings
+import com.bortho.sona.work.OnDeviceModel
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+@HiltViewModel
+class SettingsViewModel @Inject constructor(private val settings: SettingsRepository, private val model: OnDeviceModel) : ViewModel() {
+    val state = settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+    val modelReady = MutableStateFlow(model.isReady())
+    val modelProgress = MutableStateFlow<Float?>(null)
+    val modelError = MutableStateFlow<String?>(null)
+
+    fun saveToken(t: String) = viewModelScope.launch { settings.setMvsepToken(t) }
+    fun saveTrainer(s: SpeedTrainerSettings) = viewModelScope.launch { settings.setSpeedTrainer(s) }
+    fun downloadModel() = viewModelScope.launch {
+        modelError.value = null
+        modelProgress.value = 0f
+        try {
+            model.download { modelProgress.value = it }
+        } catch (e: Exception) {
+            modelError.value = e.message ?: "Download non riuscito"
+        } finally {
+            modelProgress.value = null
+            modelReady.value = model.isReady()
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) {
+    val s by vm.state.collectAsState()
+    val ready by vm.modelReady.collectAsState()
+    val progress by vm.modelProgress.collectAsState()
+    val error by vm.modelError.collectAsState()
+    var token by remember { mutableStateOf("") }
+    LaunchedEffect(s.mvsepToken) { token = s.mvsepToken }
+    var st by remember { mutableStateOf(s.speedTrainer) }
+    LaunchedEffect(s.speedTrainer) { st = s.speedTrainer }
+
+    Scaffold(topBar = {
+        TopAppBar(title = { Text("Impostazioni") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro") } })
+    }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Separazione sul dispositivo", style = MaterialTheme.typography.titleMedium)
+            Text(
+                if (ready) "Modello Demucs pronto." else "Il modello Demucs (~55 MB) viene scaricato una volta sola. Si scarica anche in automatico alla prima elaborazione.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            progress?.let { LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth()) }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (!ready && progress == null) Button(onClick = vm::downloadModel) { Text("Scarica il modello") }
+            HorizontalDivider()
+
+            Text("MVSEP", style = MaterialTheme.typography.titleMedium)
+            Text("Serve per separare chitarra solista e ritmica. Il token si trova nel tuo profilo su mvsep.com. I brani vengono caricati sul servizio MVSEP.",
+                style = MaterialTheme.typography.bodyMedium)
+            OutlinedTextField(token, { token = it }, label = { Text("API token") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+            TextButton(enabled = token != s.mvsepToken, onClick = { vm.saveToken(token) }) { Text("Salva token") }
+            HorizontalDivider()
+
+            Text("Speed trainer", style = MaterialTheme.typography.titleMedium)
+            NumberField("Velocità iniziale (%)", st.startPercent) { st = st.copy(startPercent = it.coerceIn(25, 100)) }
+            NumberField("Incremento (%)", st.stepPercent) { st = st.copy(stepPercent = it.coerceIn(1, 25)) }
+            NumberField("Velocità finale (%)", st.targetPercent) { st = st.copy(targetPercent = it.coerceIn(50, 150)) }
+            NumberField("Ripetizioni per step", st.repsPerStep) { st = st.copy(repsPerStep = it.coerceIn(1, 20)) }
+            TextButton(enabled = st != s.speedTrainer, onClick = { vm.saveTrainer(st) }) { Text("Salva") }
+        }
+    }
+}
+
+@Composable
+private fun NumberField(label: String, value: Int, onChange: (Int) -> Unit) {
+    var text by remember(value) { mutableStateOf(value.toString()) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        OutlinedTextField(text, { text = it.filter(Char::isDigit); text.toIntOrNull()?.let(onChange) }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.width(96.dp))
+    }
+}
