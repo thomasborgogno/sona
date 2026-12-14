@@ -38,3 +38,14 @@ fun List<Beat>.snapToBar(timeMs: Long): Long =
     filter { it.beatInBar == 1 }.minByOrNull { kotlin.math.abs(it.timeMs - timeMs) }?.timeMs ?: timeMs
 
 fun List<Beat>.snapToBeat(timeMs: Long): Long = minByOrNull { kotlin.math.abs(it.timeMs - timeMs) }?.timeMs ?: timeMs
+
+/**
+ * Start of the bar before [timeMs]. A position just after a downbeat (within [graceMs]) counts as being on it, so
+ * repeated taps keep going back one bar at a time. Without a beat grid, steps back 2 s.
+ */
+fun List<Beat>.previousBarStart(timeMs: Long, graceMs: Long = 300): Long =
+    lastOrNull { it.beatInBar == 1 && it.timeMs < timeMs - graceMs }?.timeMs ?: if (isEmpty()) (timeMs - 2000).coerceAtLeast(0) else 0
+
+/** Start of the bar after [timeMs], or null at the last bar. Without a beat grid, steps forward 2 s. */
+fun List<Beat>.nextBarStart(timeMs: Long): Long? =
+    if (isEmpty()) timeMs + 2000 else firstOrNull { it.beatInBar == 1 && it.timeMs > timeMs + 50 }?.timeMs

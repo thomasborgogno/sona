@@ -52,8 +52,8 @@ class SongViewModel @Inject constructor(
 
     fun updateSong(transform: (SongEntity) -> SongEntity) = viewModelScope.launch { song()?.let { repo.updateSong(transform(it)) } }
     fun updateSection(section: SectionEntity) = viewModelScope.launch { repo.updateSection(section) }
-    fun splitAtPlayhead() = viewModelScope.launch { repo.splitAt(songId, player.state.value.positionMs) }
-    fun moveStartToPlayhead(section: SectionEntity) = viewModelScope.launch { repo.moveSectionStart(section, player.state.value.positionMs) }
+    fun splitAtPlayhead() = viewModelScope.launch { repo.splitAt(songId, player.position.value) }
+    fun moveStartToPlayhead(section: SectionEntity) = viewModelScope.launch { repo.moveSectionStart(section, player.position.value) }
     fun moveStart(section: SectionEntity, ms: Long) = viewModelScope.launch { repo.moveSectionStart(section, ms) }
     fun deleteSection(section: SectionEntity) = viewModelScope.launch { repo.deleteSection(section) }
 

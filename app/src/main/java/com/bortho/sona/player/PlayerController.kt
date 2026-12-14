@@ -81,6 +81,13 @@ class PlayerController @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state.asStateFlow()
+    private val _position = MutableStateFlow(0L)
+    /**
+     * Exact playback position (ms), updated ~30 times a second. [PlayerState.positionMs] follows it coarsely
+     * (every ~250 ms while playing) so that screens do not recompose on every tick; draw code and actions that
+     * need precision read this one.
+     */
+    val position: StateFlow<Long> = _position.asStateFlow()
 
     private var ticker: Job? = null
     private var observer: Job? = null
@@ -92,6 +99,17 @@ class PlayerController @Inject constructor(
     private var showSongs: List<SongEntity> = emptyList()
     private var segments: List<Segment> = emptyList()
     private var fadingOut = false
+    /** Remembered across modes and app restarts (DataStore). */
+    private var countInPref = true
+
+    init {
+        scope.launch {
+            settings.settings.collect { st ->
+                countInPref = st.countInEnabled
+                _state.update { it.copy(countInEnabled = st.countInEnabled) }
+            }
+        }
+    }
 
     private data class LoadedSong(val song: SongEntity, val stems: Set<Stem>, val offsetMs: Long, val beats: List<Beat>)
 
@@ -155,7 +173,11 @@ class PlayerController @Inject constructor(
         _state.value.sections.getOrNull(index)?.let { seekTo(it.startMs) }
     }
 
-    fun setCountIn(enabled: Boolean) = _state.update { it.copy(countInEnabled = enabled) }
+    fun setCountIn(enabled: Boolean) {
+        countInPref = enabled
+        _state.update { it.copy(countInEnabled = enabled) }
+        scope.launch { settings.setCountInEnabled(enabled) }
+    }
 
     /** Loops a time range (a section, several sections, or A-B). */
     fun setLoop(startMs: Long, endMs: Long) {
@@ -225,7 +247,7 @@ class PlayerController @Inject constructor(
         engine.pause()
         engine.unload()
         loaded = null
-        _state.value = PlayerState()
+        _state.value = PlayerState(countInEnabled = countInPref)
     }
 
     // ------------------------------------------------------------------ internals
@@ -235,7 +257,7 @@ class PlayerController @Inject constructor(
         waitJob?.cancel()
         engine.pause()
         engine.clearLoop()
-        _state.value = PlayerState(mode = mode, loading = true)
+        _state.value = PlayerState(mode = mode, loading = true, countInEnabled = countInPref)
         modeJob = scope.launch {
             try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { fail(e.message ?: "Errore") }
         }
@@ -412,6 +434,7 @@ class PlayerController @Inject constructor(
 
     private fun tickNow() {
         val pos = framesToMs(engine.positionFrames)
+        _position.value = pos
         _state.update { s ->
             val idx = s.sections.indexOfLast { it.startMs <= pos }
             var trainer = s.speedTrainer
@@ -424,7 +447,9 @@ class PlayerController @Inject constructor(
                     trainer.copy(currentPercent = next, repsDone = 0)
                 } else trainer.copy(repsDone = reps)
             }
-            s.copy(positionMs = pos, isPlaying = engine.isPlaying, sectionIndex = idx, loopCount = loops, speedTrainer = trainer)
+            val playing = engine.isPlaying
+            val coarse = if (playing && pos >= s.positionMs && pos - s.positionMs < 250) s.positionMs else pos
+            s.copy(positionMs = coarse, isPlaying = playing, sectionIndex = idx, loopCount = loops, speedTrainer = trainer)
         }
     }
 }

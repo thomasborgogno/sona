@@ -1,6 +1,7 @@
 package com.bortho.sona.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -21,6 +22,7 @@ data class AppSettings(
     val mvsepToken: String = "",
     val tunerReferenceHz: Float = 440f,
     val speedTrainer: SpeedTrainerSettings = SpeedTrainerSettings(),
+    val countInEnabled: Boolean = true,
 )
 
 @Singleton
@@ -32,6 +34,7 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         val stStep = intPreferencesKey("st_step")
         val stTarget = intPreferencesKey("st_target")
         val stReps = intPreferencesKey("st_reps")
+        val countIn = booleanPreferencesKey("count_in")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -45,12 +48,14 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
                 targetPercent = p[Keys.stTarget] ?: d.targetPercent,
                 repsPerStep = p[Keys.stReps] ?: d.repsPerStep,
             ),
+            countInEnabled = p[Keys.countIn] ?: true,
         )
     }
 
     suspend fun current(): AppSettings = settings.first()
 
     suspend fun setMvsepToken(token: String) = context.dataStore.edit { it[Keys.mvsepToken] = token.trim() }
+    suspend fun setCountInEnabled(enabled: Boolean) = context.dataStore.edit { it[Keys.countIn] = enabled }
     suspend fun setTunerReference(hz: Float) = context.dataStore.edit { it[Keys.tunerRef] = hz }
     suspend fun setSpeedTrainer(s: SpeedTrainerSettings) = context.dataStore.edit {
         it[Keys.stStart] = s.startPercent; it[Keys.stStep] = s.stepPercent

@@ -32,6 +32,10 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.FastForward
+import com.bortho.sona.data.nextBarStart
+import com.bortho.sona.data.previousBarStart
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
@@ -191,19 +195,19 @@ private fun PlayerPanel(state: PlayerState, song: SongEntity, peaks: ByteArray, 
     val beats = remember(song.beatsJson) { song.beats() }
     var abStart by remember { mutableStateOf<Long?>(null) }
     val pos = state.positionMs
+    val rate = state.speedTrainer?.let { it.currentPercent / 100f } ?: song.speed
+    val smooth = rememberSmoothPosition(player.position, state.isPlaying, rate)
     // Overview of the whole song
     Waveform(
-        peaks, state.sections, beats, song.durationMs, pos, 0, song.durationMs, state.loop,
+        peaks, state.sections, beats, song.durationMs, { smooth.value }, 0, song.durationMs, state.loop,
         showBars = false, showLabels = false, onSeek = player::seekTo,
         modifier = Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceContainer),
     )
     Spacer(Modifier.height(6.dp))
     // Zoomed view around the playhead, with bar lines
-    val window = 12_000L
-    val start = (pos - window / 2)
     Waveform(
-        peaks, state.sections, beats, song.durationMs, pos, start, start + window, state.loop,
-        showBars = true, showLabels = true, onSeek = player::seekTo,
+        peaks, state.sections, beats, song.durationMs, { smooth.value }, 0, 0, state.loop,
+        showBars = true, showLabels = true, onSeek = player::seekTo, followWindowMs = 12_000L,
         modifier = Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceContainer),
     )
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -215,12 +219,14 @@ private fun PlayerPanel(state: PlayerState, song: SongEntity, peaks: ByteArray, 
     }
     // Transport
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { player.seekToSection(if (pos - (state.sections.getOrNull(state.sectionIndex)?.startMs ?: 0) > 1500) state.sectionIndex else state.sectionIndex - 1) }) {
+        IconButton(onClick = { player.seekToSection(if (player.position.value - (state.sections.getOrNull(state.sectionIndex)?.startMs ?: 0) > 1500) state.sectionIndex else state.sectionIndex - 1) }) {
             Icon(Icons.Default.SkipPrevious, "Sezione precedente")
         }
+        IconButton(onClick = { player.seekTo(beats.previousBarStart(player.position.value)) }) { Icon(Icons.Default.FastRewind, "Battuta precedente") }
         FilledIconButton(onClick = player::togglePlay, modifier = Modifier.size(64.dp)) {
             Icon(if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pausa", modifier = Modifier.size(36.dp))
         }
+        IconButton(onClick = { beats.nextBarStart(player.position.value)?.let(player::seekTo) }) { Icon(Icons.Default.FastForward, "Battuta successiva") }
         IconButton(onClick = { player.seekToSection(state.sectionIndex + 1) }) { Icon(Icons.Default.SkipNext, "Sezione successiva") }
     }
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
@@ -235,8 +241,8 @@ private fun PlayerPanel(state: PlayerState, song: SongEntity, peaks: ByteArray, 
         FilterChip(abStart != null || (state.loop != null && !loopsSection), {
             when {
                 state.loop != null && !loopsSection -> { player.clearLoop(); abStart = null }
-                abStart == null -> abStart = pos
-                else -> { player.setLoop(minOf(abStart!!, pos), maxOf(abStart!!, pos)); abStart = null }
+                abStart == null -> abStart = player.position.value
+                else -> { val p = player.position.value; player.setLoop(minOf(abStart!!, p), maxOf(abStart!!, p)); abStart = null }
             }
         }, label = { Text(if (abStart != null) "Imposta B" else "Loop A-B") })
         if (state.loop != null) {
