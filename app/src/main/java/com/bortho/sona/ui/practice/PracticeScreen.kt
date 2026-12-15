@@ -1,5 +1,17 @@
 package com.bortho.sona.ui.practice
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,9 +23,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -27,7 +38,6 @@ import androidx.compose.material3.FilledIconToggleButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -47,10 +57,12 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import com.bortho.sona.player.PlayMode
 import com.bortho.sona.player.PlayerController
+import com.bortho.sona.player.PlayerState
 import com.bortho.sona.ui.common.BackButton
 import com.bortho.sona.ui.common.KeepScreenOn
+import com.bortho.sona.ui.common.PlayPauseIcon
 import com.bortho.sona.ui.common.connectedButtonShapes
-import com.bortho.sona.ui.common.formatTime
+import com.bortho.sona.ui.song.rememberSmoothPosition
 import com.bortho.sona.ui.theme.sectionColor
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -71,6 +83,8 @@ class PracticeViewModel @Inject constructor(val player: PlayerController) : View
     override fun onCleared() = player.stop()
 }
 
+private enum class Phase { ERROR, FINISHED, PAUSE, LOADING, PLAYING }
+
 /** Stage-style screen for show, focus and review sessions: big text, few controls, screen always on. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -80,6 +94,13 @@ fun PracticeScreen(bandId: Long, mode: PlayMode, maxMastery: Int, fromSongId: Lo
     val s by vm.player.state.collectAsState()
     val p = vm.player
     val title = when (mode) { PlayMode.SHOW -> "Show completo"; PlayMode.FOCUS -> "Studio concentrato"; else -> "Ripasso intelligente" }
+    val motion = MaterialTheme.motionScheme
+    // Smooth playback position for the step bars, read only in their draw code (no per-frame recomposition).
+    val smooth = rememberSmoothPosition(p.position, s.isPlaying, s.song?.speed ?: 1f)
+    val stepIndex = s.stepIndex
+    val step = s.steps.getOrNull(stepIndex)
+    // The bars follow the engine position only once the step's song is loaded.
+    val live = step != null && !s.loading && s.song?.id == step.songId
     Scaffold(
         topBar = {
             TopAppBar(
@@ -89,94 +110,224 @@ fun PracticeScreen(bandId: Long, mode: PlayMode, maxMastery: Int, fromSongId: Lo
         },
     ) { padding ->
         val cs = MaterialTheme.colorScheme
-        Column(Modifier.fillMaxSize().padding(padding).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            // progress through the session
-            val (done, total) = if (mode == PlayMode.SHOW) s.showIndex to s.showCount else s.segmentIndex to s.segmentCount
-            if (total > 0) {
-                Text("${done + 1} / $total", style = MaterialTheme.typography.titleMediumEmphasized, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                LinearWavyProgressIndicator(progress = { (done + 1f) / total }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
+        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 24.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            // All the steps of the session; tap one to jump there.
+            AnimatedVisibility(
+                visible = s.steps.isNotEmpty(),
+                enter = fadeIn(motion.defaultEffectsSpec()) + expandVertically(motion.defaultSpatialSpec()),
+                exit = fadeOut(motion.fastEffectsSpec()) + shrinkVertically(motion.fastSpatialSpec()),
+            ) {
+                SegmentedStepBar(
+                    steps = s.steps,
+                    current = if (s.finished) s.steps.size else stepIndex,
+                    position = { smooth.value },
+                    live = live,
+                    onSelect = p::goToStep,
+                    modifier = Modifier.widthIn(max = 1000.dp).fillMaxWidth(),
+                )
             }
             Spacer(Modifier.weight(0.5f))
-            when {
-                s.error != null -> Text(s.error!!, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-                s.finished -> Text(if (mode == PlayMode.SHOW) "Fine dello show 🤘" else "Sessione completata", style = MaterialTheme.typography.headlineMediumEmphasized)
-                s.pauseRemainingSec != null -> {
-                    Text("Prossimo brano tra", style = MaterialTheme.typography.titleMedium)
-                    Text("${s.pauseRemainingSec}", style = MaterialTheme.typography.displayLargeEmphasized, fontSize = 96.sp, color = MaterialTheme.colorScheme.primary)
-                    Text(s.nextTitle ?: "", style = MaterialTheme.typography.headlineMediumEmphasized, textAlign = TextAlign.Center)
-                    if (s.pauseNote.isNotBlank()) {
-                        Spacer(Modifier.height(16.dp))
-                        Text(s.pauseNote, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.tertiary, textAlign = TextAlign.Center)
+            val phase = when {
+                s.error != null -> Phase.ERROR
+                s.finished -> Phase.FINISHED
+                s.pauseRemainingSec != null -> Phase.PAUSE
+                // Between steps the song reloads briefly: keep showing the content instead of flashing the loader.
+                s.loading && s.song == null -> Phase.LOADING
+                else -> Phase.PLAYING
+            }
+            AnimatedContent(
+                targetState = phase,
+                transitionSpec = {
+                    (fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.92f))
+                        .togetherWith(fadeOut(motion.fastEffectsSpec()))
+                },
+                contentAlignment = Alignment.Center,
+                label = "phase",
+            ) { ph ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    when (ph) {
+                        Phase.ERROR -> Text(s.error ?: "", style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+                        Phase.FINISHED -> Text(if (mode == PlayMode.SHOW) "Fine dello show 🤘" else "Sessione completata", style = MaterialTheme.typography.headlineMediumEmphasized)
+                        Phase.PAUSE -> PauseCountdown(s.pauseRemainingSec ?: 0, s.nextTitle, s.pauseNote, onSkip = { p.skipPause() })
+                        Phase.LOADING -> { LoadingIndicator(Modifier.size(72.dp)); Spacer(Modifier.height(8.dp)); Text("Caricamento…", style = MaterialTheme.typography.titleLarge) }
+                        Phase.PLAYING -> NowPlaying(s, mode)
                     }
-                    Spacer(Modifier.height(16.dp))
-                    Button(
-                        onClick = { p.skipPause() }, shapes = ButtonDefaults.shapes(),
-                        modifier = Modifier.heightIn(ButtonDefaults.MediumContainerHeight),
-                        contentPadding = ButtonDefaults.MediumContentPadding,
-                    ) { Text("Parti subito", style = ButtonDefaults.textStyleFor(ButtonDefaults.MediumContainerHeight)) }
-                }
-                s.loading -> { LoadingIndicator(Modifier.size(72.dp)); Spacer(Modifier.height(8.dp)); Text("Caricamento…", style = MaterialTheme.typography.titleLarge) }
-                else -> {
-                    Text(s.song?.title ?: "", style = MaterialTheme.typography.headlineLargeEmphasized, textAlign = TextAlign.Center)
-                    val section = s.sections.getOrNull(s.sectionIndex)
-                    val segName = s.segment?.sectionName
-                    val shown = if (mode == PlayMode.SHOW) section?.name else segName
-                    if (shown != null) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(shown, style = MaterialTheme.typography.headlineMediumEmphasized, color = sectionColor(shown))
-                    }
-                    s.segment?.let { seg ->
-                        if (s.positionMs < seg.sectionStartMs) Text("pre-roll", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (mode == PlayMode.SHOW) {
-                        s.sections.getOrNull(s.sectionIndex + 1)?.let { Text("poi: ${it.name}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text("${formatTime(s.positionMs)} / ${formatTime(s.durationMs)}", style = MaterialTheme.typography.titleMediumEmphasized)
-                    if (mode == PlayMode.SHOW && s.nextTitle != null) Text("Prossimo: ${s.nextTitle}", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             Spacer(Modifier.weight(1f))
-            if (s.awaitingRating) {
-                Text("Com'è andata?", style = MaterialTheme.typography.titleLargeEmphasized)
-                Spacer(Modifier.height(12.dp))
-                // Rating as a connected button group of medium-size buttons.
-                Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
-                    RatingButton("Da rifare", 0, ButtonDefaults.buttonColors(containerColor = cs.error, contentColor = cs.onError)) { p.rate(0) }
-                    RatingButton("Incerta", 1, ButtonDefaults.buttonColors(containerColor = cs.secondary, contentColor = cs.onSecondary)) { p.rate(1) }
-                    RatingButton("Sicura", 2, ButtonDefaults.buttonColors()) { p.rate(2) }
-                }
-                Spacer(Modifier.height(12.dp))
-                OutlinedButton(onClick = { p.replaySegment() }, shapes = ButtonDefaults.shapes()) { Icon(Icons.Default.Replay, null); Spacer(Modifier.width(8.dp)); Text("Riascolta") }
-            } else if (!s.finished) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    FilledTonalIconButton(onClick = { p.previousInMode() }, shapes = IconButtonDefaults.shapes(), modifier = Modifier.size(72.dp)) {
-                        Icon(Icons.Default.SkipPrevious, "Precedente", Modifier.size(36.dp))
+            // Playback bar of the current step, above the transport.
+            AnimatedVisibility(
+                visible = step != null && !s.finished && s.error == null,
+                enter = fadeIn(motion.defaultEffectsSpec()) + expandVertically(motion.defaultSpatialSpec()),
+                exit = fadeOut(motion.fastEffectsSpec()) + shrinkVertically(motion.fastSpatialSpec()),
+            ) {
+                if (step != null) StepProgressBar(
+                    step = step,
+                    position = { smooth.value },
+                    positionMs = s.positionMs,
+                    live = live,
+                    speed = s.song?.speed ?: 1f,
+                    onSeek = { ms -> if (live) p.seekTo(ms) },
+                    modifier = Modifier.widthIn(max = 840.dp).fillMaxWidth().padding(bottom = 8.dp),
+                )
+            }
+            val controls = when {
+                s.awaitingRating -> 1
+                !s.finished && s.error == null -> 0
+                else -> 2
+            }
+            AnimatedContent(
+                targetState = controls,
+                transitionSpec = {
+                    (fadeIn(motion.defaultEffectsSpec()) + slideInVertically(motion.defaultSpatialSpec()) { it / 3 })
+                        .togetherWith(fadeOut(motion.fastEffectsSpec()) + slideOutVertically(motion.fastSpatialSpec()) { it / 3 })
+                },
+                contentAlignment = Alignment.Center,
+                label = "controls",
+            ) { c ->
+                when (c) {
+                    1 -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Com'è andata?", style = MaterialTheme.typography.titleLargeEmphasized)
+                        Spacer(Modifier.height(12.dp))
+                        // Rating as a connected button group of medium-size buttons.
+                        Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+                            RatingButton("Da rifare", 0, ButtonDefaults.buttonColors(containerColor = cs.error, contentColor = cs.onError)) { p.rate(0) }
+                            RatingButton("Incerta", 1, ButtonDefaults.buttonColors(containerColor = cs.secondary, contentColor = cs.onSecondary)) { p.rate(1) }
+                            RatingButton("Sicura", 2, ButtonDefaults.buttonColors()) { p.rate(2) }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedButton(onClick = { p.replaySegment() }, shapes = ButtonDefaults.shapes()) { Icon(Icons.Default.Replay, null); Spacer(Modifier.width(8.dp)); Text("Riascolta") }
                     }
-                    // Large play/pause: round when paused, morphs to a rounded square while playing.
-                    FilledIconToggleButton(
-                        checked = s.isPlaying,
-                        onCheckedChange = { p.togglePlay() },
-                        shapes = IconButtonDefaults.toggleableShapes(
-                            shape = IconButtonDefaults.largeRoundShape,
-                            pressedShape = IconButtonDefaults.largePressedShape,
-                            checkedShape = IconButtonDefaults.largeSelectedRoundShape,
-                        ),
-                        colors = IconButtonDefaults.filledIconToggleButtonColors(
-                            containerColor = cs.primary, contentColor = cs.onPrimary,
-                            checkedContainerColor = cs.primary, checkedContentColor = cs.onPrimary,
-                        ),
-                        modifier = Modifier.size(width = 128.dp, height = 96.dp),
-                    ) {
-                        Icon(if (s.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pausa", Modifier.size(52.dp))
+                    0 -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        FilledTonalIconButton(onClick = { p.previousInMode() }, shapes = IconButtonDefaults.shapes(), modifier = Modifier.size(72.dp)) {
+                            Icon(Icons.Default.SkipPrevious, "Precedente", Modifier.size(36.dp))
+                        }
+                        // Large play/pause: round when paused, morphs to a rounded square while playing.
+                        FilledIconToggleButton(
+                            checked = s.isPlaying,
+                            onCheckedChange = { p.togglePlay() },
+                            shapes = IconButtonDefaults.toggleableShapes(
+                                shape = IconButtonDefaults.largeRoundShape,
+                                pressedShape = IconButtonDefaults.largePressedShape,
+                                checkedShape = IconButtonDefaults.largeSelectedRoundShape,
+                            ),
+                            colors = IconButtonDefaults.filledIconToggleButtonColors(
+                                containerColor = cs.primary, contentColor = cs.onPrimary,
+                                checkedContainerColor = cs.primary, checkedContentColor = cs.onPrimary,
+                            ),
+                            modifier = Modifier.size(width = 128.dp, height = 96.dp),
+                        ) {
+                            PlayPauseIcon(s.isPlaying, Modifier.size(52.dp))
+                        }
+                        FilledTonalIconButton(onClick = { p.nextInMode() }, shapes = IconButtonDefaults.shapes(), modifier = Modifier.size(72.dp)) {
+                            Icon(Icons.Default.SkipNext, "Successivo", Modifier.size(36.dp))
+                        }
                     }
-                    FilledTonalIconButton(onClick = { p.nextInMode() }, shapes = IconButtonDefaults.shapes(), modifier = Modifier.size(72.dp)) {
-                        Icon(Icons.Default.SkipNext, "Successivo", Modifier.size(36.dp))
-                    }
+                    else -> Spacer(Modifier.height(1.dp))
                 }
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(16.dp))
         }
+    }
+}
+
+/** Title of the current step (slides with the direction of the step change) and the live section info. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun NowPlaying(s: PlayerState, mode: PlayMode) {
+    val motion = MaterialTheme.motionScheme
+    val cs = MaterialTheme.colorScheme
+    // Per-step header: song title, plus the studied section in focus/review.
+    data class Header(val index: Int, val title: String, val section: String?)
+    val header = Header(s.stepIndex, s.song?.title ?: "", if (mode == PlayMode.SHOW) null else s.segment?.sectionName)
+    AnimatedContent(
+        targetState = header,
+        transitionSpec = {
+            // Material shared axis X: forward slides in from the end, backward from the start.
+            val dir = if (targetState.index >= initialState.index) 1 else -1
+            (slideInHorizontally(motion.defaultSpatialSpec()) { it / 6 * dir } + fadeIn(motion.defaultEffectsSpec()))
+                .togetherWith(slideOutHorizontally(motion.fastSpatialSpec()) { -it / 6 * dir } + fadeOut(motion.fastEffectsSpec()))
+        },
+        contentAlignment = Alignment.Center,
+        label = "stepHeader",
+    ) { h ->
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(h.title, style = MaterialTheme.typography.headlineLargeEmphasized, textAlign = TextAlign.Center)
+            if (h.section != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(h.section, style = MaterialTheme.typography.headlineMediumEmphasized, color = sectionColor(h.section), textAlign = TextAlign.Center)
+            }
+        }
+    }
+    if (mode == PlayMode.SHOW) {
+        // Live section of the song, changing as it plays.
+        val section = s.sections.getOrNull(s.sectionIndex)?.name
+        AnimatedContent(
+            targetState = section,
+            transitionSpec = {
+                (slideInVertically(motion.defaultSpatialSpec()) { it / 2 } + fadeIn(motion.defaultEffectsSpec()))
+                    .togetherWith(slideOutVertically(motion.fastSpatialSpec()) { -it / 2 } + fadeOut(motion.fastEffectsSpec()))
+            },
+            contentAlignment = Alignment.Center,
+            label = "section",
+        ) { name ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (name != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(name, style = MaterialTheme.typography.headlineMediumEmphasized, color = sectionColor(name))
+                }
+            }
+        }
+        val next = s.sections.getOrNull(s.sectionIndex + 1)?.name
+        AnimatedContent(targetState = next, transitionSpec = { fadeIn(motion.defaultEffectsSpec()).togetherWith(fadeOut(motion.fastEffectsSpec())) }, label = "nextSection") { n ->
+            Text(if (n != null) "poi: $n" else "", style = MaterialTheme.typography.titleMedium, color = cs.onSurfaceVariant)
+        }
+    }
+    val seg = s.segment
+    AnimatedVisibility(
+        visible = seg != null && s.positionMs < seg.sectionStartMs,
+        enter = fadeIn(motion.defaultEffectsSpec()) + expandVertically(motion.defaultSpatialSpec()),
+        exit = fadeOut(motion.fastEffectsSpec()) + shrinkVertically(motion.fastSpatialSpec()),
+    ) {
+        Text("pre-roll", style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant)
+    }
+    if (mode == PlayMode.SHOW) {
+        Spacer(Modifier.height(8.dp))
+        AnimatedContent(targetState = s.nextTitle, transitionSpec = { fadeIn(motion.defaultEffectsSpec()).togetherWith(fadeOut(motion.fastEffectsSpec())) }, label = "nextTitle") { t ->
+            Text(if (t != null) "Prossimo: $t" else "Ultimo brano", style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant)
+        }
+    }
+}
+
+/** Pause between show songs: the seconds roll like a counter. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun PauseCountdown(seconds: Int, nextTitle: String?, note: String, onSkip: () -> Unit) {
+    val motion = MaterialTheme.motionScheme
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("Prossimo brano tra", style = MaterialTheme.typography.titleMedium)
+        AnimatedContent(
+            targetState = seconds,
+            transitionSpec = {
+                (slideInVertically(motion.defaultSpatialSpec()) { -it / 2 } + fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.8f))
+                    .togetherWith(slideOutVertically(motion.fastSpatialSpec()) { it / 2 } + fadeOut(motion.fastEffectsSpec()))
+            },
+            contentAlignment = Alignment.Center,
+            label = "countdown",
+        ) { n ->
+            Text("$n", style = MaterialTheme.typography.displayLargeEmphasized, fontSize = 96.sp, color = MaterialTheme.colorScheme.primary)
+        }
+        Text(nextTitle ?: "", style = MaterialTheme.typography.headlineMediumEmphasized, textAlign = TextAlign.Center)
+        if (note.isNotBlank()) {
+            Spacer(Modifier.height(16.dp))
+            Text(note, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.tertiary, textAlign = TextAlign.Center)
+        }
+        Spacer(Modifier.height(16.dp))
+        Button(
+            onClick = onSkip, shapes = ButtonDefaults.shapes(),
+            modifier = Modifier.heightIn(ButtonDefaults.MediumContainerHeight),
+            contentPadding = ButtonDefaults.MediumContentPadding,
+        ) { Text("Parti subito", style = ButtonDefaults.textStyleFor(ButtonDefaults.MediumContainerHeight)) }
     }
 }
 

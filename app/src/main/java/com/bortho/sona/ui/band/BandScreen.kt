@@ -3,6 +3,15 @@ package com.bortho.sona.ui.band
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -213,7 +222,12 @@ fun BandScreen(
                 }
             }
             items(order, key = { it.id }) { song ->
-                ReorderableItem(reorderState, key = song.id) { dragging ->
+                // The library applies this to the items not being dragged (it must not fight the drag offset).
+                val motion = MaterialTheme.motionScheme
+                ReorderableItem(
+                    reorderState, key = song.id,
+                    animateItemModifier = Modifier.animateItem(fadeInSpec = motion.defaultEffectsSpec(), placementSpec = motion.fastSpatialSpec(), fadeOutSpec = motion.fastEffectsSpec()),
+                ) { dragging ->
                     SongRow(
                         index = order.indexOf(song) + 1,
                         count = order.size,
@@ -276,19 +290,23 @@ private fun SongRow(
     onCancel: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
+    val motion = MaterialTheme.motionScheme
+    // Lifting a song for drag & drop raises it smoothly.
+    val container by animateColorAsState(
+        if (elevated) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainer, motion.fastEffectsSpec(), label = "dragColor",
+    )
+    val elevation by animateDpAsState(if (elevated) 8.dp else 0.dp, motion.fastSpatialSpec(), label = "dragElevation")
     SegmentedListItem(
         onClick = onClick,
         shapes = ListItemDefaults.segmentedShapes(index - 1, count),
-        colors = ListItemDefaults.segmentedColors(
-            containerColor = if (elevated) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainer,
-        ),
-        elevation = ListItemDefaults.elevation(elevation = if (elevated) 8.dp else 0.dp),
+        colors = ListItemDefaults.segmentedColors(containerColor = container),
+        elevation = ListItemDefaults.elevation(elevation = elevation),
         contentPadding = PaddingValues(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
         leadingContent = {
             Text("$index", style = MaterialTheme.typography.titleMediumEmphasized, color = MaterialTheme.colorScheme.primary, modifier = Modifier.widthIn(min = 24.dp))
         },
         supportingContent = {
-            Column {
+            Column(Modifier.animateContentSize(motion.defaultSpatialSpec())) {
                 val info = when (song.status) {
                     SongStatus.READY -> listOfNotNull(
                         formatTime(song.durationMs),
@@ -305,9 +323,14 @@ private fun SongRow(
                     info, style = MaterialTheme.typography.bodySmall, maxLines = 2,
                     color = if (song.status == SongStatus.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (song.status == SongStatus.PROCESSING) {
-                    Spacer(Modifier.height(6.dp))
-                    LinearWavyProgressIndicator(progress = { song.progress }, modifier = Modifier.fillMaxWidth())
+                AnimatedVisibility(
+                    visible = song.status == SongStatus.PROCESSING,
+                    enter = fadeIn(motion.defaultEffectsSpec()) + expandVertically(motion.defaultSpatialSpec()),
+                    exit = fadeOut(motion.fastEffectsSpec()) + shrinkVertically(motion.fastSpatialSpec()),
+                ) {
+                    // Processing progress glides between the worker's updates.
+                    val progress by animateFloatAsState(song.progress, motion.slowEffectsSpec(), label = "processing")
+                    LinearWavyProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
                 }
             }
         },

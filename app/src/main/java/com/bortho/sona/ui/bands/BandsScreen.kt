@@ -1,5 +1,8 @@
 package com.bortho.sona.ui.bands
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -90,7 +93,8 @@ fun BandsScreen(onOpenBand: (Long) -> Unit, onTuner: () -> Unit, onSettings: () 
             )
         },
     ) { padding ->
-        if (bands.isEmpty()) {
+        val motion = MaterialTheme.motionScheme
+        AnimatedVisibility(bands.isEmpty(), enter = fadeIn(motion.slowEffectsSpec()), exit = fadeOut(motion.fastEffectsSpec())) {
             Column(Modifier.fillMaxSize().padding(padding).padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Nessuna band", style = MaterialTheme.typography.titleLargeEmphasized)
                 Spacer(Modifier.height(8.dp))
@@ -106,6 +110,7 @@ fun BandsScreen(onOpenBand: (Long) -> Unit, onTuner: () -> Unit, onSettings: () 
             itemsIndexed(bands, key = { _, b -> b.id }) { i, band ->
                 SegmentedListItem(
                     onClick = { onOpenBand(band.id) },
+                    modifier = Modifier.animateItem(fadeInSpec = motion.defaultEffectsSpec(), placementSpec = motion.defaultSpatialSpec(), fadeOutSpec = motion.fastEffectsSpec()),
                     shapes = ListItemDefaults.segmentedShapes(i, bands.size),
                     colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     leadingContent = {

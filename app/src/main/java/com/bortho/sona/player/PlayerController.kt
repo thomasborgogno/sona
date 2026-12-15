@@ -40,6 +40,13 @@ enum class PlayMode { IDLE, SINGLE, SHOW, FOCUS, REVIEW }
 /** A stretch of a song played in focus/review mode: [startMs, endMs) including pre-roll. */
 data class Segment(val songId: Long, val songTitle: String, val sectionId: Long, val sectionName: String, val startMs: Long, val sectionStartMs: Long, val endMs: Long)
 
+/**
+ * One step of a study session (a setlist song in show mode, a segment in focus/review), for the step bars.
+ * [startMs], [mainStartMs] and [endMs] are song positions: the step plays [startMs, endMs), and [startMs, mainStartMs)
+ * is the pre-roll (empty for show songs). [durationMs] is the real listening time at the song's speed.
+ */
+data class StudyStep(val songId: Long, val title: String, val subtitle: String, val startMs: Long, val mainStartMs: Long, val endMs: Long, val durationMs: Long)
+
 data class SpeedTrainerState(val currentPercent: Int, val targetPercent: Int, val stepPercent: Int, val repsPerStep: Int, val repsDone: Int)
 
 data class PlayerState(
@@ -69,7 +76,12 @@ data class PlayerState(
     val awaitingRating: Boolean = false,
     val finished: Boolean = false,
     val error: String? = null,
-)
+    /** Steps of the current show/focus/review session (empty in single mode). */
+    val steps: List<StudyStep> = emptyList(),
+) {
+    /** Index of the current step in [steps]. */
+    val stepIndex: Int get() = if (mode == PlayMode.SHOW) showIndex else segmentIndex
+}
 
 @Singleton
 class PlayerController @Inject constructor(
@@ -94,6 +106,8 @@ class PlayerController @Inject constructor(
     private var modeJob: Job? = null
     /** Waits for the end of the current song/segment; always replaced (never cancels itself). */
     private var waitJob: Job? = null
+    /** Step changes requested by the user (next/previous/goToStep): a newer request replaces an older one. */
+    private var stepJob: Job? = null
     private var band: BandEntity? = null
     private var loaded: LoadedSong? = null
     private var showSongs: List<SongEntity> = emptyList()
@@ -123,6 +137,7 @@ class PlayerController @Inject constructor(
     fun startShow(bandId: Long, fromSongId: Long? = null) = startMode(PlayMode.SHOW) {
         showSongs = repo.songs(bandId).filter { it.status == SongStatus.READY }
         if (showSongs.isEmpty()) return@startMode fail("Nessun brano pronto nella scaletta")
+        _state.update { s -> s.copy(steps = showSongs.map { it.toStep() }) }
         val start = fromSongId?.let { id -> showSongs.indexOfFirst { it.id == id }.coerceAtLeast(0) } ?: 0
         playShowSong(start)
     }
@@ -131,6 +146,7 @@ class PlayerController @Inject constructor(
     fun startFocus(bandId: Long, maxMastery: Int = 2) = startMode(PlayMode.FOCUS) {
         segments = buildSegments(bandId) { it.difficult && it.mastery <= maxMastery }
         if (segments.isEmpty()) return@startMode fail("Nessuna sezione difficile da studiare")
+        publishSegmentSteps(bandId)
         playSegment(0)
     }
 
@@ -142,6 +158,7 @@ class PlayerController @Inject constructor(
         val due = all.filter { (sections[it.sectionId]?.srsDueAt ?: 0) <= now }.ifEmpty { all }
         segments = due.sortedWith(compareBy({ sections[it.sectionId]?.mastery ?: 0 }, { sections[it.sectionId]?.srsDueAt ?: 0 }))
         if (segments.isEmpty()) return@startMode fail("Nessuna sezione difficile da ripassare")
+        publishSegmentSteps(bandId)
         playSegment(0)
     }
 
@@ -208,7 +225,7 @@ class PlayerController @Inject constructor(
         loaded?.let { engine.setSpeed(it.song.speed) }
     }
 
-    fun nextInMode() = scope.launch {
+    fun nextInMode() = changeStep {
         when (_state.value.mode) {
             PlayMode.SHOW -> if (_state.value.showIndex + 1 < showSongs.size) playShowSong(_state.value.showIndex + 1)
             PlayMode.FOCUS, PlayMode.REVIEW -> if (_state.value.segmentIndex + 1 < segments.size) playSegment(_state.value.segmentIndex + 1)
@@ -216,10 +233,19 @@ class PlayerController @Inject constructor(
         }
     }
 
-    fun previousInMode() = scope.launch {
+    fun previousInMode() = changeStep {
         when (_state.value.mode) {
             PlayMode.SHOW -> playShowSong((_state.value.showIndex - 1).coerceAtLeast(0))
             PlayMode.FOCUS, PlayMode.REVIEW -> playSegment((_state.value.segmentIndex - 1).coerceAtLeast(0))
+            else -> {}
+        }
+    }
+
+    /** Jumps to step [index] of the current show/focus/review session (see [PlayerState.steps]). */
+    fun goToStep(index: Int) = changeStep {
+        when (_state.value.mode) {
+            PlayMode.SHOW -> if (index in showSongs.indices) playShowSong(index)
+            PlayMode.FOCUS, PlayMode.REVIEW -> if (index in segments.indices) playSegment(index)
             else -> {}
         }
     }
@@ -243,7 +269,7 @@ class PlayerController @Inject constructor(
     fun replaySegment() = scope.launch { playSegment(_state.value.segmentIndex) }
 
     fun stop() {
-        modeJob?.cancel(); waitJob?.cancel(); ticker?.cancel(); observer?.cancel()
+        modeJob?.cancel(); waitJob?.cancel(); stepJob?.cancel(); ticker?.cancel(); observer?.cancel()
         engine.pause()
         engine.unload()
         loaded = null
@@ -252,9 +278,33 @@ class PlayerController @Inject constructor(
 
     // ------------------------------------------------------------------ internals
 
+    /**
+     * Runs a user-requested step change, replacing a previous one still in progress (e.g. fading out), so that
+     * quick taps on the step bar end on the last tapped step. Called from the UI only, never from [stepJob].
+     */
+    private fun changeStep(block: suspend () -> Unit): Job {
+        stepJob?.cancel()
+        return scope.launch { block() }.also { stepJob = it }
+    }
+
+    private fun SongEntity.toStep() = StudyStep(
+        songId = id, title = title, subtitle = keyName.orEmpty(), startMs = 0, mainStartMs = 0, endMs = durationMs,
+        durationMs = (durationMs / speed.coerceAtLeast(0.1f)).toLong(),
+    )
+
+    private suspend fun publishSegmentSteps(bandId: Long) {
+        val speeds = repo.songs(bandId).associate { it.id to it.speed }
+        val steps = segments.map { seg ->
+            val speed = (speeds[seg.songId] ?: 1f).coerceAtLeast(0.1f)
+            StudyStep(seg.songId, seg.sectionName, seg.songTitle, seg.startMs, seg.sectionStartMs, seg.endMs, ((seg.endMs - seg.startMs) / speed).toLong())
+        }
+        _state.update { it.copy(steps = steps) }
+    }
+
     private fun startMode(mode: PlayMode, block: suspend () -> Unit) {
         modeJob?.cancel()
         waitJob?.cancel()
+        stepJob?.cancel()
         engine.pause()
         engine.clearLoop()
         _state.value = PlayerState(mode = mode, loading = true, countInEnabled = countInPref)
@@ -346,7 +396,7 @@ class PlayerController @Inject constructor(
     private suspend fun playShowSong(index: Int) {
         waitJob?.cancel()
         if (index >= showSongs.size) { engine.pause(); _state.update { it.copy(finished = true, pauseRemainingSec = null) }; return }
-        _state.update { it.copy(showIndex = index, showCount = showSongs.size, pauseRemainingSec = null, nextTitle = showSongs.getOrNull(index + 1)?.title) }
+        _state.update { it.copy(showIndex = index, showCount = showSongs.size, pauseRemainingSec = null, finished = false, nextTitle = showSongs.getOrNull(index + 1)?.title) }
         val song = loadSong(showSongs[index].id) ?: return
         engine.clearLoop()
         engine.seekTo(0)

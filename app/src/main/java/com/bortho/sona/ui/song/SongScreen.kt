@@ -1,5 +1,20 @@
 package com.bortho.sona.ui.song
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -104,6 +119,7 @@ import com.bortho.sona.ui.common.ActionIcon
 import com.bortho.sona.ui.common.BackButton
 import com.bortho.sona.ui.common.DialogButton
 import com.bortho.sona.ui.common.KeepScreenOn
+import com.bortho.sona.ui.common.PlayPauseIcon
 import com.bortho.sona.ui.common.TextInputDialog
 import com.bortho.sona.ui.common.connectedButtonShapes
 import com.bortho.sona.ui.common.connectedToggleShapes
@@ -154,11 +170,18 @@ fun SongScreen(songId: Long, onBack: () -> Unit, vm: SongViewModel = hiltViewMod
             )
         },
     ) { padding ->
-        if (song == null || band == null) {
+        val motion = MaterialTheme.motionScheme
+        val ready = song != null && band != null
+        AnimatedContent(
+            targetState = ready,
+            transitionSpec = { fadeIn(motion.defaultEffectsSpec()).togetherWith(fadeOut(motion.fastEffectsSpec())) },
+            label = "songLoaded",
+        ) { loaded ->
+        if (!loaded || song == null || band == null) {
             Column(Modifier.fillMaxSize().padding(padding), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 if (state.error == null) { LoadingIndicator(); Spacer(Modifier.height(8.dp)); Text("Caricamento…") } else Text(state.error!!)
             }
-            return@Scaffold
+            return@AnimatedContent
         }
         val b = band!!
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
@@ -176,17 +199,26 @@ fun SongScreen(songId: Long, onBack: () -> Unit, vm: SongViewModel = hiltViewMod
                     SectionsPanel(state, song, b, vm, Modifier.weight(1f))
                 }
             }
-            busy?.let {
+            // Busy card pops in and out; the last message stays visible while it fades away.
+            var lastBusy by remember { mutableStateOf("") }
+            busy?.let { lastBusy = it }
+            AnimatedVisibility(
+                visible = busy != null,
+                modifier = Modifier.align(Alignment.Center),
+                enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.85f),
+                exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.9f),
+            ) {
                 Card(
-                    Modifier.align(Alignment.Center).padding(32.dp),
+                    Modifier.padding(32.dp),
                     shape = MaterialTheme.shapes.extraLarge,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                 ) {
-                    Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        ContainedLoadingIndicator(); Spacer(Modifier.height(12.dp)); Text(it)
+                    Column(Modifier.padding(24.dp).animateContentSize(motion.fastSpatialSpec()), horizontalAlignment = Alignment.CenterHorizontally) {
+                        ContainedLoadingIndicator(); Spacer(Modifier.height(12.dp)); Text(lastBusy)
                     }
                 }
             }
+        }
         }
     }
 
@@ -239,7 +271,15 @@ private fun PlayerPanel(state: PlayerState, song: SongEntity, peaks: ByteArray, 
     Row(Modifier.fillMaxWidth().padding(top = 4.dp, start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(formatTime(pos), style = MaterialTheme.typography.bodySmall)
         Spacer(Modifier.weight(1f))
-        Text(state.sections.getOrNull(state.sectionIndex)?.name ?: "", style = MaterialTheme.typography.titleSmallEmphasized, color = MaterialTheme.colorScheme.primary)
+        val motion = MaterialTheme.motionScheme
+        AnimatedContent(
+            targetState = state.sections.getOrNull(state.sectionIndex)?.name ?: "",
+            transitionSpec = {
+                (slideInVertically(motion.fastSpatialSpec()) { it / 2 } + fadeIn(motion.fastEffectsSpec()))
+                    .togetherWith(slideOutVertically(motion.fastSpatialSpec()) { -it / 2 } + fadeOut(motion.fastEffectsSpec()))
+            },
+            label = "sectionName",
+        ) { name -> Text(name, style = MaterialTheme.typography.titleSmallEmphasized, color = MaterialTheme.colorScheme.primary) }
         Spacer(Modifier.weight(1f))
         Text(formatTime(song.durationMs), style = MaterialTheme.typography.bodySmall)
     }
@@ -281,17 +321,29 @@ private fun PlayerPanel(state: PlayerState, song: SongEntity, peaks: ByteArray, 
                     else -> { val p = player.position.value; player.setLoop(minOf(abStart!!, p), maxOf(abStart!!, p)); abStart = null }
                 }
             }
-            if (state.loop != null) {
-                PracticeToggle(state.speedTrainer?.let { "Trainer ${it.currentPercent}%" } ?: "Speed trainer", Icons.Default.Speed, state.speedTrainer != null, 2, loopCount) {
+            val motion = MaterialTheme.motionScheme
+            AnimatedVisibility(
+                visible = state.loop != null,
+                enter = fadeIn(motion.defaultEffectsSpec()) + expandHorizontally(motion.defaultSpatialSpec()),
+                exit = fadeOut(motion.fastEffectsSpec()) + shrinkHorizontally(motion.fastSpatialSpec()),
+            ) {
+                PracticeToggle(state.speedTrainer?.let { "Trainer ${it.currentPercent}%" } ?: "Speed trainer", Icons.Default.Speed, state.speedTrainer != null, 2, 3) {
                     if (state.speedTrainer != null) player.stopSpeedTrainer() else player.startSpeedTrainer()
                 }
             }
         }
     }
-    if (state.loop != null) Text(
-        "Ripetizioni: ${state.loopCount}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-    )
+    val motion = MaterialTheme.motionScheme
+    AnimatedVisibility(
+        visible = state.loop != null,
+        enter = fadeIn(motion.defaultEffectsSpec()) + expandVertically(motion.defaultSpatialSpec()),
+        exit = fadeOut(motion.fastEffectsSpec()) + shrinkVertically(motion.fastSpatialSpec()),
+    ) {
+        Text(
+            "Ripetizioni: ${state.loopCount}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        )
+    }
     // Speed and pitch
     Spacer(Modifier.height(8.dp))
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -367,7 +419,7 @@ private fun Transport(
                         interactionSource = sources[2],
                         modifier = Modifier.size(width = playW, height = playH).animateWidth(sources[2], compression),
                     ) {
-                        Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, "Play/pausa", Modifier.size(if (large) 44.dp else 36.dp))
+                        PlayPauseIcon(playing, Modifier.size(if (large) 44.dp else 36.dp))
                     }
                 },
                 menuContent = { menuState -> DropdownMenuItem(text = { Text("Play/pausa") }, onClick = { onTogglePlay(); menuState.dismiss() }) },
@@ -411,7 +463,13 @@ private fun Stepper(value: String, onMinus: () -> Unit, onPlus: () -> Unit, onRe
             Text("−", style = MaterialTheme.typography.titleLarge)
         }
         FilledTonalButton(onClick = onReset, shapes = connectedButtonShapes(1, 3), colors = middle, modifier = Modifier.width(96.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
-            Text(value, style = MaterialTheme.typography.titleMediumEmphasized, textAlign = TextAlign.Center, maxLines = 1)
+            // The value rolls like a counter when it changes.
+            val motion = MaterialTheme.motionScheme
+            AnimatedContent(
+                targetState = value,
+                transitionSpec = { fadeIn(motion.fastEffectsSpec()).togetherWith(fadeOut(motion.fastEffectsSpec())) },
+                label = "stepperValue",
+            ) { v -> Text(v, style = MaterialTheme.typography.titleMediumEmphasized, textAlign = TextAlign.Center, maxLines = 1) }
         }
         FilledTonalButton(onClick = onPlus, shapes = connectedButtonShapes(2, 3), colors = side, contentPadding = PaddingValues(horizontal = 18.dp)) {
             Text("+", style = MaterialTheme.typography.titleLarge)
@@ -437,7 +495,9 @@ private fun SectionsPanel(state: PlayerState, song: SongEntity, band: BandEntity
             verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         ) {
             itemsIndexed(state.sections, key = { _, s -> s.id }) { i, s ->
+                val motion = MaterialTheme.motionScheme
                 SectionRow(
+                    modifier = Modifier.animateItem(fadeInSpec = motion.defaultEffectsSpec(), placementSpec = motion.defaultSpatialSpec(), fadeOutSpec = motion.fastEffectsSpec()),
                     section = s, index = i, count = state.sections.size, endMs = state.sections.endOf(i, song.durationMs), band = band,
                     current = i == state.sectionIndex, looping = state.loop == (s.startMs to state.sections.endOf(i, song.durationMs)), vm = vm,
                 )
@@ -449,20 +509,24 @@ private fun SectionsPanel(state: PlayerState, song: SongEntity, band: BandEntity
 /** A section as a segmented list item; the current one is "selected" and morphs to a fully rounded shape. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun SectionRow(section: SectionEntity, index: Int, count: Int, endMs: Long, band: BandEntity, current: Boolean, looping: Boolean, vm: SongViewModel) {
+private fun SectionRow(modifier: Modifier, section: SectionEntity, index: Int, count: Int, endMs: Long, band: BandEntity, current: Boolean, looping: Boolean, vm: SongViewModel) {
     val player: PlayerController = vm.player
     var menu by remember { mutableStateOf(false) }
     var roleMenu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     val color = sectionColor(section.name)
     val cs = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    // The current-section highlight fades in and out as playback moves through the song.
+    val container by animateColorAsState(if (current) cs.surfaceContainerHighest else cs.surfaceContainer, motion.defaultEffectsSpec(), label = "sectionHighlight")
     SegmentedListItem(
         selected = current,
         onClick = { player.seekTo(section.startMs) },
+        modifier = modifier,
         shapes = ListItemDefaults.segmentedShapes(index, count),
         colors = ListItemDefaults.segmentedColors(
-            containerColor = cs.surfaceContainer,
-            selectedContainerColor = cs.surfaceContainerHighest,
+            containerColor = container,
+            selectedContainerColor = container,
             selectedContentColor = cs.onSurface,
             selectedLeadingContentColor = cs.onSurface,
             selectedTrailingContentColor = cs.onSurfaceVariant,
@@ -500,7 +564,8 @@ private fun SectionRow(section: SectionEntity, index: Int, count: Int, endMs: Lo
             }
         },
         supportingContent = {
-            Column {
+            // Grows smoothly when the mastery row appears or disappears.
+            Column(Modifier.animateContentSize(motion.defaultSpatialSpec())) {
                 Text("${formatTime(section.startMs)} – ${formatTime(endMs)}", style = MaterialTheme.typography.bodySmall)
                 FlowRow(
                     Modifier.padding(top = 4.dp),
@@ -517,7 +582,8 @@ private fun SectionRow(section: SectionEntity, index: Int, count: Int, endMs: Lo
                         }
                     }
                     // Mastery: single-select connected button group
-                    if (section.difficult) Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+                    AnimatedVisibility(section.difficult, enter = fadeIn(motion.defaultEffectsSpec()), exit = fadeOut(motion.fastEffectsSpec())) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
                         masteryLabels.forEachIndexed { m, label ->
                             ToggleButton(
                                 checked = section.mastery == m,
@@ -528,6 +594,7 @@ private fun SectionRow(section: SectionEntity, index: Int, count: Int, endMs: Lo
                                 contentPadding = PaddingValues(horizontal = 12.dp),
                             ) { Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1) }
                         }
+                    }
                     }
                 }
             }

@@ -1,5 +1,11 @@
 package com.bortho.sona.ui.settings
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -99,9 +105,17 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) 
                     if (ready) "Modello Demucs pronto." else "Il modello Demucs (~55 MB) viene scaricato una volta sola. Si scarica anche in automatico alla prima elaborazione.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                progress?.let { LinearWavyProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth()) }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (!ready && progress == null) Button(onClick = vm::downloadModel, shapes = ButtonDefaults.shapes()) { Text("Scarica il modello") }
+                val motion = MaterialTheme.motionScheme
+                val enter = fadeIn(motion.defaultEffectsSpec()) + expandVertically(motion.defaultSpatialSpec())
+                val exit = fadeOut(motion.fastEffectsSpec()) + shrinkVertically(motion.fastSpatialSpec())
+                AnimatedVisibility(progress != null, enter = enter, exit = exit) {
+                    val shown by animateFloatAsState(progress ?: 1f, motion.defaultEffectsSpec(), label = "download")
+                    LinearWavyProgressIndicator(progress = { shown }, modifier = Modifier.fillMaxWidth())
+                }
+                AnimatedVisibility(error != null, enter = enter, exit = exit) { Text(error ?: "", color = MaterialTheme.colorScheme.error) }
+                AnimatedVisibility(!ready && progress == null, enter = enter, exit = exit) {
+                    Button(onClick = vm::downloadModel, shapes = ButtonDefaults.shapes()) { Text("Scarica il modello") }
+                }
             }
 
             SettingsGroup("MVSEP") {

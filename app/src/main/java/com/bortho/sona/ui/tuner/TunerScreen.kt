@@ -4,6 +4,13 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -91,8 +98,19 @@ fun TunerScreen(onBack: () -> Unit, vm: TunerViewModel = hiltViewModel()) {
             Spacer(Modifier.weight(1f))
             val r = reading
             val inTune = r != null && abs(r.cents) <= 3f
-            val color = when { r == null -> MaterialTheme.colorScheme.onSurfaceVariant; inTune -> Color(0xFF66BB6A); else -> MaterialTheme.colorScheme.primary }
-            Text(r?.noteName ?: "–", style = MaterialTheme.typography.displayLargeEmphasized, fontSize = 120.sp, lineHeight = 132.sp, color = color)
+            val motion = MaterialTheme.motionScheme
+            val color by animateColorAsState(
+                when { r == null -> MaterialTheme.colorScheme.onSurfaceVariant; inTune -> Color(0xFF66BB6A); else -> MaterialTheme.colorScheme.primary },
+                motion.fastEffectsSpec(), label = "tuneColor",
+            )
+            // The note pops in when it changes; the needle glides (read only while drawing).
+            AnimatedContent(
+                targetState = r?.noteName ?: "–",
+                transitionSpec = { (fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.8f)).togetherWith(fadeOut(motion.fastEffectsSpec())) },
+                label = "note",
+            ) { note -> Text(note, style = MaterialTheme.typography.displayLargeEmphasized, fontSize = 120.sp, lineHeight = 132.sp, color = color) }
+            val cents by animateFloatAsState(r?.cents?.coerceIn(-50f, 50f) ?: 0f, motion.fastSpatialSpec(), label = "needle")
+            val needleAlpha by animateFloatAsState(if (r == null) 0f else 1f, motion.fastEffectsSpec(), label = "needleAlpha")
             Text(r?.let { "%+.0f cent · %.1f Hz".format(it.cents, it.frequencyHz) } ?: "Suona una corda", style = MaterialTheme.typography.titleLargeEmphasized)
             Spacer(Modifier.height(32.dp))
             val needleColor = color
@@ -109,9 +127,9 @@ fun TunerScreen(onBack: () -> Unit, vm: TunerViewModel = hiltViewModel()) {
                     val x = mid + c / 50f * mid
                     drawLine(track, Offset(x, size.height * (if (c == 0) 0.1f else 0.3f)), Offset(x, size.height * (if (c == 0) 0.9f else 0.7f)), strokeWidth = if (c == 0) 4f else 2f)
                 }
-                r?.let {
-                    val x = mid + (it.cents.coerceIn(-50f, 50f) / 50f) * mid
-                    drawLine(needleColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 8f)
+                if (needleAlpha > 0f) {
+                    val x = mid + (cents / 50f) * mid
+                    drawLine(needleColor.copy(alpha = needleAlpha), Offset(x, 0f), Offset(x, size.height), strokeWidth = 8f)
                 }
             }
             Spacer(Modifier.weight(1f))
