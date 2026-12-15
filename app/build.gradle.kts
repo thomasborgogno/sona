@@ -25,6 +25,10 @@ fun signingValue(key: String, env: String): String? = keystoreProps.getProperty(
 
 android {
     namespace = "com.bortho.sona"
+    // Same NDK as the native modules: the app module strips the native libraries with it. Without an explicit
+    // version AGP uses its default NDK, and when that isn't installed (e.g. on CI) it silently packages the
+    // libraries unstripped (52 MB APK instead of ~12 MB).
+    ndkVersion = "29.0.14206865"
     compileSdk {
         version = release(37)
     }

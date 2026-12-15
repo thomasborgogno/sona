@@ -57,6 +57,11 @@ jobs:
           BT=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)
           "$ANDROID_HOME/build-tools/$BT/apksigner" verify --print-certs "$APK"
           "$ANDROID_HOME/build-tools/$BT/aapt2" dump badging "$APK" | grep -E "^package"
+          # Unstripped native libraries (debug symbols) would make the APK ~4x bigger: fail instead.
+          DEMUCS=$(unzip -lv "$APK" | awk '/lib\/arm64-v8a\/libsona_demucs.so/ {print $1}')
+          echo "libsona_demucs.so: $DEMUCS bytes"
+          [ "$DEMUCS" -lt 8000000 ] || { echo "::error::Librerie native non strippate ($DEMUCS byte)"; exit 1; }
+          ls -l "$APK"
           cp "$APK" "Sona-${GITHUB_REF_NAME}.apk"
           sha256sum "Sona-${GITHUB_REF_NAME}.apk" > "Sona-${GITHUB_REF_NAME}.apk.sha256"
 
