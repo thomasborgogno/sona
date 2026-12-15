@@ -2,27 +2,27 @@ package com.bortho.sona.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +42,7 @@ import androidx.lifecycle.viewModelScope
 import com.bortho.sona.data.AppSettings
 import com.bortho.sona.data.SettingsRepository
 import com.bortho.sona.data.SpeedTrainerSettings
+import com.bortho.sona.ui.common.BackButton
 import com.bortho.sona.work.OnDeviceModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -86,32 +87,52 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) 
     LaunchedEffect(s.speedTrainer) { st = s.speedTrainer }
 
     Scaffold(topBar = {
-        TopAppBar(title = { Text("Impostazioni") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro") } })
+        TopAppBar(title = { Text("Impostazioni") }, navigationIcon = { BackButton(onBack) })
     }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Separazione sul dispositivo", style = MaterialTheme.typography.titleMedium)
-            Text(
-                if (ready) "Modello Demucs pronto." else "Il modello Demucs (~55 MB) viene scaricato una volta sola. Si scarica anche in automatico alla prima elaborazione.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            progress?.let { LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth()) }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            if (!ready && progress == null) Button(onClick = vm::downloadModel) { Text("Scarica il modello") }
-            HorizontalDivider()
+        Column(
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SettingsGroup("Separazione sul dispositivo") {
+                Text(
+                    if (ready) "Modello Demucs pronto." else "Il modello Demucs (~55 MB) viene scaricato una volta sola. Si scarica anche in automatico alla prima elaborazione.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                progress?.let { LinearWavyProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth()) }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (!ready && progress == null) Button(onClick = vm::downloadModel, shapes = ButtonDefaults.shapes()) { Text("Scarica il modello") }
+            }
 
-            Text("MVSEP", style = MaterialTheme.typography.titleMedium)
-            Text("Serve per separare chitarra solista e ritmica. Il token si trova nel tuo profilo su mvsep.com. I brani vengono caricati sul servizio MVSEP.",
-                style = MaterialTheme.typography.bodyMedium)
-            OutlinedTextField(token, { token = it }, label = { Text("API token") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-            TextButton(enabled = token != s.mvsepToken, onClick = { vm.saveToken(token) }) { Text("Salva token") }
-            HorizontalDivider()
+            SettingsGroup("MVSEP") {
+                Text("Serve per separare chitarra solista e ritmica. Il token si trova nel tuo profilo su mvsep.com. I brani vengono caricati sul servizio MVSEP.",
+                    style = MaterialTheme.typography.bodyMedium)
+                OutlinedTextField(token, { token = it }, label = { Text("API token") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                FilledTonalButton(enabled = token != s.mvsepToken, onClick = { vm.saveToken(token) }, shapes = ButtonDefaults.shapes()) { Text("Salva token") }
+            }
 
-            Text("Speed trainer", style = MaterialTheme.typography.titleMedium)
-            NumberField("Velocità iniziale (%)", st.startPercent) { st = st.copy(startPercent = it.coerceIn(25, 100)) }
-            NumberField("Incremento (%)", st.stepPercent) { st = st.copy(stepPercent = it.coerceIn(1, 25)) }
-            NumberField("Velocità finale (%)", st.targetPercent) { st = st.copy(targetPercent = it.coerceIn(50, 150)) }
-            NumberField("Ripetizioni per step", st.repsPerStep) { st = st.copy(repsPerStep = it.coerceIn(1, 20)) }
-            TextButton(enabled = st != s.speedTrainer, onClick = { vm.saveTrainer(st) }) { Text("Salva") }
+            SettingsGroup("Speed trainer") {
+                NumberField("Velocità iniziale (%)", st.startPercent) { st = st.copy(startPercent = it.coerceIn(25, 100)) }
+                NumberField("Incremento (%)", st.stepPercent) { st = st.copy(stepPercent = it.coerceIn(1, 25)) }
+                NumberField("Velocità finale (%)", st.targetPercent) { st = st.copy(targetPercent = it.coerceIn(50, 150)) }
+                NumberField("Ripetizioni per step", st.repsPerStep) { st = st.copy(repsPerStep = it.coerceIn(1, 20)) }
+                FilledTonalButton(enabled = st != s.speedTrainer, onClick = { vm.saveTrainer(st) }, shapes = ButtonDefaults.shapes()) { Text("Salva") }
+            }
+        }
+    }
+}
+
+/** A settings group on a large rounded container (readable on the pitch-black background). */
+@Composable
+private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        Modifier.widthIn(max = 760.dp).fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleLargeEmphasized, color = MaterialTheme.colorScheme.primary)
+            content()
         }
     }
 }
@@ -120,7 +141,7 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) 
 private fun NumberField(label: String, value: Int, onChange: (Int) -> Unit) {
     var text by remember(value) { mutableStateOf(value.toString()) }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         OutlinedTextField(text, { text = it.filter(Char::isDigit); text.toIntOrNull()?.let(onChange) }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.width(96.dp))
     }

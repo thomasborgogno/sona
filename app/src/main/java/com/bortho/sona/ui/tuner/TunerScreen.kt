@@ -5,21 +5,25 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,10 +35,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -44,7 +48,9 @@ import androidx.lifecycle.viewModelScope
 import com.bortho.sona.data.SettingsRepository
 import com.bortho.sona.tuner.Tuner
 import com.bortho.sona.tuner.TunerReading
+import com.bortho.sona.ui.common.BackButton
 import com.bortho.sona.ui.common.KeepScreenOn
+import com.bortho.sona.ui.common.connectedButtonShapes
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.catch
@@ -70,12 +76,13 @@ fun TunerScreen(onBack: () -> Unit, vm: TunerViewModel = hiltViewModel()) {
     LaunchedEffect(Unit) { if (!granted) launcher.launch(Manifest.permission.RECORD_AUDIO) }
     val ref by vm.reference.collectAsState()
     Scaffold(topBar = {
-        TopAppBar(title = { Text("Accordatore") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro") } })
+        TopAppBar(title = { Text("Accordatore") }, navigationIcon = { BackButton(onBack) })
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (!granted) {
                 Text("Serve il permesso del microfono per accordare.")
-                TextButton(onClick = { launcher.launch(Manifest.permission.RECORD_AUDIO) }) { Text("Concedi") }
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = { launcher.launch(Manifest.permission.RECORD_AUDIO) }, shapes = ButtonDefaults.shapes()) { Text("Concedi") }
                 return@Column
             }
             val reading by produceState<TunerReading?>(null, ref) {
@@ -85,12 +92,17 @@ fun TunerScreen(onBack: () -> Unit, vm: TunerViewModel = hiltViewModel()) {
             val r = reading
             val inTune = r != null && abs(r.cents) <= 3f
             val color = when { r == null -> MaterialTheme.colorScheme.onSurfaceVariant; inTune -> Color(0xFF66BB6A); else -> MaterialTheme.colorScheme.primary }
-            Text(r?.noteName ?: "–", fontSize = 120.sp, fontWeight = FontWeight.Bold, color = color)
-            Text(r?.let { "%+.0f cent · %.1f Hz".format(it.cents, it.frequencyHz) } ?: "Suona una corda", style = MaterialTheme.typography.titleLarge)
+            Text(r?.noteName ?: "–", style = MaterialTheme.typography.displayLargeEmphasized, fontSize = 120.sp, lineHeight = 132.sp, color = color)
+            Text(r?.let { "%+.0f cent · %.1f Hz".format(it.cents, it.frequencyHz) } ?: "Suona una corda", style = MaterialTheme.typography.titleLargeEmphasized)
             Spacer(Modifier.height(32.dp))
             val needleColor = color
-            val track = MaterialTheme.colorScheme.surfaceContainerHighest
-            Canvas(Modifier.fillMaxWidth().height(64.dp)) {
+            val track = MaterialTheme.colorScheme.outline
+            // Cents meter on a rounded container, so it reads as a control on the black background.
+            Canvas(
+                Modifier.widthIn(max = 720.dp).fillMaxWidth().height(96.dp)
+                    .clip(MaterialTheme.shapes.extraLarge).background(MaterialTheme.colorScheme.surfaceContainer)
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
+            ) {
                 val mid = size.width / 2
                 drawLine(track, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), strokeWidth = 6f)
                 for (c in -50..50 step 10) {
@@ -103,10 +115,17 @@ fun TunerScreen(onBack: () -> Unit, vm: TunerViewModel = hiltViewModel()) {
                 }
             }
             Spacer(Modifier.weight(1f))
-            androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { vm.setReference(ref - 1) }) { Text("−") }
-                Text("La = %.0f Hz".format(ref), style = MaterialTheme.typography.bodyLarge)
-                TextButton(onClick = { vm.setReference(ref + 1) }) { Text("+") }
+            // Reference pitch as a connected −/value/+ group.
+            val side = ButtonDefaults.filledTonalButtonColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest, contentColor = MaterialTheme.colorScheme.onSurface,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween), verticalAlignment = Alignment.CenterVertically) {
+                FilledTonalButton(onClick = { vm.setReference(ref - 1) }, modifier = Modifier.height(48.dp), shapes = connectedButtonShapes(0, 3), colors = side) { Text("−", style = MaterialTheme.typography.titleLarge) }
+                Box(
+                    Modifier.height(48.dp).clip(MaterialTheme.shapes.small).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 20.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text("La = %.0f Hz".format(ref), style = MaterialTheme.typography.bodyLargeEmphasized) }
+                FilledTonalButton(onClick = { vm.setReference(ref + 1) }, modifier = Modifier.height(48.dp), shapes = connectedButtonShapes(2, 3), colors = side) { Text("+", style = MaterialTheme.typography.titleLarge) }
             }
         }
     }

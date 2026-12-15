@@ -3,7 +3,6 @@ package com.bortho.sona.ui.band
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,7 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -42,16 +40,19 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MediumExtendedFloatingActionButton
+import androidx.compose.material3.MediumFlexibleTopAppBar
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -61,6 +62,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -73,7 +75,10 @@ import com.bortho.sona.data.SongEntity
 import com.bortho.sona.data.SongStatus
 import com.bortho.sona.data.pauseSec
 import com.bortho.sona.player.PlayMode
+import com.bortho.sona.ui.common.ActionIcon
+import com.bortho.sona.ui.common.BackButton
 import com.bortho.sona.ui.common.ConfirmDialog
+import com.bortho.sona.ui.common.DialogButton
 import com.bortho.sona.ui.common.TextInputDialog
 import com.bortho.sona.ui.common.formatDuration
 import com.bortho.sona.ui.common.formatTime
@@ -111,7 +116,7 @@ class BandViewModel @Inject constructor(private val repo: SonaRepository) : View
     fun deleteBand(onDone: () -> Unit) = viewModelScope.launch { band.value?.let { repo.deleteBand(it) }; onDone() }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun BandScreen(
     bandId: Long,
@@ -145,23 +150,32 @@ fun BandScreen(
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) vm.import(uris) }
 
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            TopAppBar(
-                title = { Text(band?.name ?: "") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro") } },
+            MediumFlexibleTopAppBar(
+                title = { Text(band?.name ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = { BackButton(onBack) },
                 actions = {
-                    IconButton(onClick = onTuner) { Icon(Icons.Default.GraphicEq, "Accordatore") }
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Altro") }
-                    DropdownMenu(menu, { menu = false }) {
+                    ActionIcon(Icons.Default.GraphicEq, "Accordatore", onClick = onTuner)
+                    ActionIcon(Icons.Default.MoreVert, "Altro") { menu = true }
+                    DropdownMenu(menu, { menu = false }, shape = MaterialTheme.shapes.large, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
                         DropdownMenuItem(text = { Text("Impostazioni band") }, leadingIcon = { Icon(Icons.Default.Settings, null) }, onClick = { menu = false; editingBand = true })
                         DropdownMenuItem(text = { Text("Elimina band") }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { menu = false; deletingBand = true })
                     }
                 },
+                scrollBehavior = scrollBehavior,
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(onClick = { picker.launch(arrayOf("audio/*", "video/*")) }, icon = { Icon(Icons.Default.Add, null) }, text = { Text("Aggiungi brani") })
+            // Expressive medium FAB; collapses to its icon once the header has scrolled away.
+            MediumExtendedFloatingActionButton(
+                text = { Text("Aggiungi brani") },
+                icon = { Icon(Icons.Default.Add, null) },
+                onClick = { picker.launch(arrayOf("audio/*", "video/*")) },
+                expanded = listState.firstVisibleItemIndex == 0,
+            )
         },
     ) { padding ->
         val b = band ?: return@Scaffold
@@ -171,23 +185,27 @@ fun BandScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
+            verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
         ) {
             item(key = "header") {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
-                    Column(Modifier.padding(16.dp).fillMaxWidth()) {
-                        Text("${songs.size} ${if (songs.size == 1) "brano" else "brani"} · durata stimata ${formatDuration(totalMs)}", style = MaterialTheme.typography.titleMedium)
+                Card(
+                    Modifier.padding(bottom = 14.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                ) {
+                    Column(Modifier.padding(20.dp).fillMaxWidth()) {
+                        Text("${songs.size} ${if (songs.size == 1) "brano" else "brani"} · durata stimata ${formatDuration(totalMs)}", style = MaterialTheme.typography.titleMediumEmphasized)
                         Text("Pausa tra i brani: ${b.defaultPauseSec} s · $difficult sezioni difficili", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(12.dp))
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilledTonalButton(enabled = ready.isNotEmpty(), onClick = { onPractice(PlayMode.SHOW, 2, null) }) {
+                            FilledTonalButton(enabled = ready.isNotEmpty(), onClick = { onPractice(PlayMode.SHOW, 2, null) }, shapes = ButtonDefaults.shapes()) {
                                 Icon(Icons.Default.TheaterComedy, null); Spacer(Modifier.width(8.dp)); Text("Show completo")
                             }
-                            FilledTonalButton(enabled = difficult > 0, onClick = { focusDialog = true }) {
+                            FilledTonalButton(enabled = difficult > 0, onClick = { focusDialog = true }, shapes = ButtonDefaults.shapes()) {
                                 Icon(Icons.Default.Whatshot, null); Spacer(Modifier.width(8.dp)); Text("Studio concentrato")
                             }
-                            FilledTonalButton(enabled = difficult > 0, onClick = { onPractice(PlayMode.REVIEW, 2, null) }) {
+                            FilledTonalButton(enabled = difficult > 0, onClick = { onPractice(PlayMode.REVIEW, 2, null) }, shapes = ButtonDefaults.shapes()) {
                                 Icon(Icons.Default.Psychology, null); Spacer(Modifier.width(8.dp)); Text("Ripasso intelligente")
                             }
                         }
@@ -198,6 +216,7 @@ fun BandScreen(
                 ReorderableItem(reorderState, key = song.id) { dragging ->
                     SongRow(
                         index = order.indexOf(song) + 1,
+                        count = order.size,
                         song = song,
                         difficult = sections.count { it.songId == song.id && it.difficult },
                         elevated = dragging,
@@ -230,18 +249,21 @@ fun BandScreen(
             text = { Text("Riproduce in ordine solo le sezioni difficili di tutta la scaletta, con pre-roll e dissolvenze. Quali sezioni?") },
             confirmButton = {
                 Column(horizontalAlignment = Alignment.End) {
-                    TextButton(onClick = { focusDialog = false; onPractice(PlayMode.FOCUS, 2, null) }) { Text("Tutte le difficili") }
-                    TextButton(onClick = { focusDialog = false; onPractice(PlayMode.FOCUS, 1, null) }) { Text("Escludi le sicure") }
-                    TextButton(onClick = { focusDialog = false; onPractice(PlayMode.FOCUS, 0, null) }) { Text("Solo da studiare") }
+                    DialogButton("Tutte le difficili") { focusDialog = false; onPractice(PlayMode.FOCUS, 2, null) }
+                    DialogButton("Escludi le sicure") { focusDialog = false; onPractice(PlayMode.FOCUS, 1, null) }
+                    DialogButton("Solo da studiare") { focusDialog = false; onPractice(PlayMode.FOCUS, 0, null) }
                 }
             },
         )
     }
 }
 
+/** One song of the setlist, drawn as an item of a segmented list (rounded group corners). */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SongRow(
     index: Int,
+    count: Int,
     song: SongEntity,
     difficult: Int,
     elevated: Boolean,
@@ -254,14 +276,19 @@ private fun SongRow(
     onCancel: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (elevated) 8.dp else 0.dp),
-    ) {
-        Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("$index", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.widthIn(min = 28.dp))
-            Column(Modifier.weight(1f)) {
-                Text(song.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    SegmentedListItem(
+        onClick = onClick,
+        shapes = ListItemDefaults.segmentedShapes(index - 1, count),
+        colors = ListItemDefaults.segmentedColors(
+            containerColor = if (elevated) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainer,
+        ),
+        elevation = ListItemDefaults.elevation(elevation = if (elevated) 8.dp else 0.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+        leadingContent = {
+            Text("$index", style = MaterialTheme.typography.titleMediumEmphasized, color = MaterialTheme.colorScheme.primary, modifier = Modifier.widthIn(min = 24.dp))
+        },
+        supportingContent = {
+            Column {
                 val info = when (song.status) {
                     SongStatus.READY -> listOfNotNull(
                         formatTime(song.durationMs),
@@ -279,26 +306,32 @@ private fun SongRow(
                     color = if (song.status == SongStatus.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (song.status == SongStatus.PROCESSING) {
-                    Spacer(Modifier.height(4.dp))
-                    LinearProgressIndicator(progress = { song.progress }, modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(6.dp))
+                    LinearWavyProgressIndicator(progress = { song.progress }, modifier = Modifier.fillMaxWidth())
                 }
             }
-            if (song.status == SongStatus.ERROR) Icon(Icons.Default.ErrorOutline, null, tint = MaterialTheme.colorScheme.error)
-            Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Azioni") }
-                DropdownMenu(menu, { menu = false }) {
-                    if (song.status == SongStatus.READY) DropdownMenuItem(text = { Text("Show da qui") }, leadingIcon = { Icon(Icons.Default.PlayArrow, null) }, onClick = { menu = false; onPlayFrom() })
-                    DropdownMenuItem(text = { Text("Rinomina") }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { menu = false; onRename() })
-                    if (song.status == SongStatus.READY || song.status == SongStatus.ERROR) {
-                        DropdownMenuItem(text = { Text("Rielabora separazione") }, leadingIcon = { Icon(Icons.Default.Refresh, null) }, onClick = { menu = false; onReprocess() })
+        },
+        trailingContent = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (song.status == SongStatus.ERROR) Icon(Icons.Default.ErrorOutline, null, tint = MaterialTheme.colorScheme.error)
+                Box {
+                    ActionIcon(Icons.Default.MoreVert, "Azioni") { menu = true }
+                    DropdownMenu(menu, { menu = false }, shape = MaterialTheme.shapes.large, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                        if (song.status == SongStatus.READY) DropdownMenuItem(text = { Text("Show da qui") }, leadingIcon = { Icon(Icons.Default.PlayArrow, null) }, onClick = { menu = false; onPlayFrom() })
+                        DropdownMenuItem(text = { Text("Rinomina") }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { menu = false; onRename() })
+                        if (song.status == SongStatus.READY || song.status == SongStatus.ERROR) {
+                            DropdownMenuItem(text = { Text("Rielabora separazione") }, leadingIcon = { Icon(Icons.Default.Refresh, null) }, onClick = { menu = false; onReprocess() })
+                        }
+                        if (song.status == SongStatus.QUEUED || song.status == SongStatus.PROCESSING) {
+                            DropdownMenuItem(text = { Text("Annulla elaborazione") }, leadingIcon = { Icon(Icons.Default.Close, null) }, onClick = { menu = false; onCancel() })
+                        }
+                        DropdownMenuItem(text = { Text("Elimina") }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { menu = false; onDelete() })
                     }
-                    if (song.status == SongStatus.QUEUED || song.status == SongStatus.PROCESSING) {
-                        DropdownMenuItem(text = { Text("Annulla elaborazione") }, leadingIcon = { Icon(Icons.Default.Close, null) }, onClick = { menu = false; onCancel() })
-                    }
-                    DropdownMenuItem(text = { Text("Elimina") }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { menu = false; onDelete() })
                 }
+                handle()
             }
-            handle()
-        }
+        },
+    ) {
+        Text(song.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
