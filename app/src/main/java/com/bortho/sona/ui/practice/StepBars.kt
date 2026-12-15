@@ -193,8 +193,8 @@ fun SegmentedStepBar(
 
 /**
  * Playback bar of the current step, in the style of a Material 3 Expressive slider: active track, a tall handle
- * with gaps around it, inactive track. The pre-roll part of a segment ([StudyStep.mainStartMs] > startMs) is
- * drawn in a dimmer tone. Tap or drag seeks within the step. Elapsed and remaining time are listening times.
+ * with gaps around it, inactive track. The pre-roll and post-roll parts of a segment
+ * ([startMs, mainStartMs) and [mainEndMs, endMs)) are drawn in a dimmer tone. Tap or drag seeks within the step. Elapsed and remaining time are listening times.
  *
  * [position] (smooth) is read only while drawing; [positionMs] is the coarse position for the time labels.
  */
@@ -239,12 +239,18 @@ fun StepProgressBar(
             val w = size.width
             val hx = handleW / 2 + (w - handleW) * fraction
             val px = (step.mainStartMs - step.startMs).toFloat() / span * w
-            // Draws [x0, x1] of the track, split at the pre-roll boundary into a dim and a normal piece.
+            val qx = (step.mainEndMs - step.startMs).toFloat() / span * w
+            // Draws [x0, x1] of the track, split at the pre-roll and post-roll boundaries: dim outside the section.
             fun track(x0: Float, x1: Float, rLeft: Float, rRight: Float, pre: Color, main: Color) {
-                if (px > x0 + 0.5f && px < x1 - 0.5f) {
-                    piece(path, x0, px - splitGap / 2, top, trackH, rLeft, inner, pre)
-                    piece(path, px + splitGap / 2, x1, top, trackH, inner, rRight, main)
-                } else piece(path, x0, x1, top, trackH, rLeft, rRight, if (x1 <= px + 0.5f) pre else main)
+                val cuts = listOf(px, qx).filter { it > x0 + 0.5f && it < x1 - 0.5f }
+                val edges = listOf(x0) + cuts + listOf(x1)
+                for (i in 0 until edges.size - 1) {
+                    val a = if (i == 0) edges[i] else edges[i] + splitGap / 2
+                    val b = if (i == edges.size - 2) edges[i + 1] else edges[i + 1] - splitGap / 2
+                    val mid = (edges[i] + edges[i + 1]) / 2
+                    val color = if (mid < px || mid > qx) pre else main
+                    piece(path, a, b, top, trackH, if (i == 0) rLeft else inner, if (i == edges.size - 2) rRight else inner, color)
+                }
             }
             track(0f, hx - handleW / 2 - handleGap, outer, inner, activePre, active)
             track(hx + handleW / 2 + handleGap, w, inner, outer, inactivePre, inactive)

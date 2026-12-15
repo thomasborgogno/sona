@@ -42,6 +42,7 @@ fun BandEditDialog(initial: BandEntity?, onDismiss: () -> Unit, onSave: (BandEnt
     var engine by remember { mutableStateOf(initial?.separationEngine ?: SeparationEngineType.ON_DEVICE) }
     var countIn by remember { mutableStateOf((initial?.countInBeats ?: 4).toString()) }
     var preroll by remember { mutableStateOf((initial?.prerollBars ?: 2).toString()) }
+    var postroll by remember { mutableStateOf((initial?.postrollBars ?: 1).toString()) }
     var fade by remember { mutableStateOf(((initial?.fadeMs ?: 1500) / 100 / 10.0).toString()) }
     val number = KeyboardOptions(keyboardType = KeyboardType.Number)
 
@@ -77,6 +78,7 @@ fun BandEditDialog(initial: BandEntity?, onDismiss: () -> Unit, onSave: (BandEnt
                 OutlinedTextField(pause, { pause = it }, label = { Text("Pausa tra i brani (s)") }, singleLine = true, keyboardOptions = number, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(countIn, { countIn = it }, label = { Text("Conteggio iniziale (battiti, 0 = no)") }, singleLine = true, keyboardOptions = number, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(preroll, { preroll = it }, label = { Text("Pre-roll prima delle sezioni (battute)") }, singleLine = true, keyboardOptions = number, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(postroll, { postroll = it }, label = { Text("Post-roll dopo le sezioni (battute)") }, singleLine = true, keyboardOptions = number, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(fade, { fade = it }, label = { Text("Dissolvenza studio concentrato (s)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
             }
         },
@@ -89,6 +91,7 @@ fun BandEditDialog(initial: BandEntity?, onDismiss: () -> Unit, onSave: (BandEnt
                         defaultPauseSec = pause.toIntOrNull()?.coerceIn(0, 600) ?: base.defaultPauseSec,
                         countInBeats = countIn.toIntOrNull()?.coerceIn(0, 16) ?: base.countInBeats,
                         prerollBars = preroll.toIntOrNull()?.coerceIn(0, 16) ?: base.prerollBars,
+                        postrollBars = postroll.toIntOrNull()?.coerceIn(0, 16) ?: base.postrollBars,
                         fadeMs = fade.replace(',', '.').toDoubleOrNull()?.let { (it * 1000).toInt().coerceIn(0, 10000) } ?: base.fadeMs,
                     ),
                 )

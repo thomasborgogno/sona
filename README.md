@@ -56,6 +56,23 @@ Requirements: a recent Android Studio, JDK 17+, Android SDK 37, NDK `29.0.142068
 - For MVSEP, enter your own API token in the app's Settings (it is never stored in the repository).
 - Native Demucs benchmark: configure CMake with `-DSONA_DEMUCS_BENCH=ON` (see `processing/src/main/cpp/bench/`).
 
+## Release
+
+Pushing a version tag builds a signed, R8-optimised APK (arm64-v8a) on GitHub Actions and publishes it as a
+GitHub release, with the list of commits since the previous tag as the changelog:
+
+```
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+A tag with a suffix (`v1.0.0-rc1`) becomes a pre-release. The version name comes from the tag and the version
+code is derived from it (`1.2.3` → `10203`).
+
+Required repository secrets: `KEYSTORE_BASE64` (the release keystore, base64-encoded), `KEYSTORE_PASSWORD`,
+`KEY_ALIAS`, `KEY_PASSWORD`. Locally, the same values can go in a gitignored `keystore.properties`
+(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`); without a keystore the release APK is left unsigned.
+
 ## Status
 
 To do: cloud sync, sharing with the other guitarist, multitrack import, GPU inference for Demucs.

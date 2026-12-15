@@ -48,6 +48,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -284,12 +287,21 @@ private fun NowPlaying(s: PlayerState, mode: PlayMode) {
         }
     }
     val seg = s.segment
+    val roll = when {
+        seg == null -> null
+        s.positionMs < seg.sectionStartMs -> "pre-roll"
+        s.positionMs >= seg.sectionEndMs && seg.endMs > seg.sectionEndMs -> "post-roll"
+        else -> null
+    }
     AnimatedVisibility(
-        visible = seg != null && s.positionMs < seg.sectionStartMs,
+        visible = roll != null,
         enter = fadeIn(motion.defaultEffectsSpec()) + expandVertically(motion.defaultSpatialSpec()),
         exit = fadeOut(motion.fastEffectsSpec()) + shrinkVertically(motion.fastSpatialSpec()),
     ) {
-        Text("pre-roll", style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant)
+        // Keeps the last label while fading out.
+        var shown by remember { mutableStateOf("pre-roll") }
+        if (roll != null) shown = roll
+        Text(shown, style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant)
     }
     if (mode == PlayMode.SHOW) {
         Spacer(Modifier.height(8.dp))

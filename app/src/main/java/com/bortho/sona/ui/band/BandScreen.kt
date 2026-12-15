@@ -260,7 +260,7 @@ fun BandScreen(
         AlertDialog(
             onDismissRequest = { focusDialog = false },
             title = { Text("Studio concentrato") },
-            text = { Text("Riproduce in ordine solo le sezioni difficili di tutta la scaletta, con pre-roll e dissolvenze. Quali sezioni?") },
+            text = { Text("Riproduce in ordine solo le sezioni difficili di tutta la scaletta, con pre-roll, post-roll e dissolvenze. Quali sezioni?") },
             confirmButton = {
                 Column(horizontalAlignment = Alignment.End) {
                     DialogButton("Tutte le difficili") { focusDialog = false; onPractice(PlayMode.FOCUS, 2, null) }

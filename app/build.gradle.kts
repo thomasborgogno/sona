@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -5,6 +7,19 @@ plugins {
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
 }
+
+// Release version: CI passes the tag (-PsonaVersion=1.2.3 for v1.2.3). versionCode is derived from it so it always
+// grows with the semantic version: 1.2.3 -> 10203.
+val appVersionName = (findProperty("sonaVersion") as String?)?.removePrefix("v") ?: "0.0.0-dev"
+val appVersionCode = appVersionName.substringBefore('-').split('.').mapNotNull { it.toIntOrNull() }
+    .let { (it.getOrElse(0) { 0 } * 10_000 + it.getOrElse(1) { 0 } * 100 + it.getOrElse(2) { 0 }).coerceAtLeast(1) }
+
+// Release signing: from keystore.properties (gitignored, local) or from environment variables (CI secrets).
+val keystoreProps = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+fun signingValue(key: String, env: String): String? = keystoreProps.getProperty(key) ?: System.getenv(env)
 
 android {
     namespace = "com.bortho.sona"
@@ -17,9 +32,21 @@ android {
         // Personal devices are all recent (Android 16+)
         minSdk = 36
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
+    }
 
+    signingConfigs {
+        create("release") {
+            val storePath = signingValue("storeFile", "SONA_KEYSTORE_FILE")
+            if (storePath != null) {
+                storeFile = rootProject.file(storePath)
+                storePassword = signingValue("storePassword", "SONA_KEYSTORE_PASSWORD")
+                keyAlias = signingValue("keyAlias", "SONA_KEY_ALIAS")
+                keyPassword = signingValue("keyPassword", "SONA_KEY_PASSWORD")
+                storeType = signingValue("storeType", "SONA_KEYSTORE_TYPE") ?: "PKCS12"
+            }
+        }
     }
 
 
@@ -30,10 +57,16 @@ android {
 
     buildTypes {
         release {
+            // Unsigned (and so not installable) when no keystore is configured: better than silently debug-signing.
+            if (signingConfigs.getByName("release").storeFile != null) signingConfig = signingConfigs.getByName("release")
+            // R8 full mode on everything (code shrinking + obfuscation + optimisation + resource shrinking).
             optimization {
                 enable = true
             }
             isDebuggable = false
+            ndk.debugSymbolLevel = "NONE"
+            // Real devices only: drop the emulator ABI from the release APK.
+            ndk.abiFilters += "arm64-v8a"
         }
     }
 

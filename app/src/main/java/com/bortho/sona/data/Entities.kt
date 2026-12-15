@@ -1,5 +1,6 @@
 package com.bortho.sona.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -28,6 +29,9 @@ data class BandEntity(
     val countInBeats: Int = 4,
     /** Bars played before a difficult section in focus mode. */
     val prerollBars: Int = 2,
+    /** Bars played after a difficult section in focus mode, to rehearse the entry into what follows. */
+    @ColumnInfo(defaultValue = "1")
+    val postrollBars: Int = 1,
     /** Fade in/out between focus segments, ms. */
     val fadeMs: Int = 1500,
     val createdAt: Long = System.currentTimeMillis(),

@@ -24,6 +24,19 @@ fun List<Beat>.barsBefore(timeMs: Long, bars: Int): Long {
     return if (idx - bars < 0) 0 else downbeats[idx - bars]
 }
 
+/**
+ * Time (ms) of the downbeat [bars] bars after the bar starting at [timeMs] (a section end is normally a downbeat),
+ * capped at [durationMs]; falls back to 2 s per bar without a tempo map.
+ */
+fun List<Beat>.barsAfter(timeMs: Long, bars: Int, durationMs: Long): Long {
+    if (bars <= 0) return timeMs
+    val downbeats = filter { it.beatInBar == 1 }.map { it.timeMs }
+    if (downbeats.isEmpty()) return (timeMs + bars * 2000L).coerceAtMost(durationMs)
+    val idx = downbeats.indexOfFirst { it >= timeMs - 50 }
+    if (idx < 0) return durationMs
+    return downbeats.getOrNull(idx + bars)?.coerceAtMost(durationMs) ?: durationMs
+}
+
 /** Average beat interval around [timeMs], ms (for the count-in). */
 fun List<Beat>.beatIntervalAt(timeMs: Long): Long {
     if (size < 2) return 500

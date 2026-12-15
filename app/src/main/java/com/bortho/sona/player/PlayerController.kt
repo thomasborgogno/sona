@@ -13,6 +13,7 @@ import com.bortho.sona.data.SettingsRepository
 import com.bortho.sona.data.SonaRepository
 import com.bortho.sona.data.SongEntity
 import com.bortho.sona.data.SongStatus
+import com.bortho.sona.data.barsAfter
 import com.bortho.sona.data.barsBefore
 import com.bortho.sona.data.beatIntervalAt
 import com.bortho.sona.data.beats
@@ -37,15 +38,24 @@ import javax.inject.Singleton
 
 enum class PlayMode { IDLE, SINGLE, SHOW, FOCUS, REVIEW }
 
-/** A stretch of a song played in focus/review mode: [startMs, endMs) including pre-roll. */
-data class Segment(val songId: Long, val songTitle: String, val sectionId: Long, val sectionName: String, val startMs: Long, val sectionStartMs: Long, val endMs: Long)
+/**
+ * A stretch of a song played in focus/review mode: [startMs, endMs) including pre-roll ([startMs, sectionStartMs))
+ * and post-roll ([sectionEndMs, endMs), the entry into what follows).
+ */
+data class Segment(
+    val songId: Long, val songTitle: String, val sectionId: Long, val sectionName: String,
+    val startMs: Long, val sectionStartMs: Long, val sectionEndMs: Long, val endMs: Long,
+)
 
 /**
  * One step of a study session (a setlist song in show mode, a segment in focus/review), for the step bars.
- * [startMs], [mainStartMs] and [endMs] are song positions: the step plays [startMs, endMs), and [startMs, mainStartMs)
- * is the pre-roll (empty for show songs). [durationMs] is the real listening time at the song's speed.
+ * [startMs], [mainStartMs], [mainEndMs] and [endMs] are song positions: the step plays [startMs, endMs),
+ * [startMs, mainStartMs) is the pre-roll and [mainEndMs, endMs) the post-roll (both empty for show songs). [durationMs] is the real listening time at the song's speed.
  */
-data class StudyStep(val songId: Long, val title: String, val subtitle: String, val startMs: Long, val mainStartMs: Long, val endMs: Long, val durationMs: Long)
+data class StudyStep(
+    val songId: Long, val title: String, val subtitle: String,
+    val startMs: Long, val mainStartMs: Long, val mainEndMs: Long, val endMs: Long, val durationMs: Long,
+)
 
 data class SpeedTrainerState(val currentPercent: Int, val targetPercent: Int, val stepPercent: Int, val repsPerStep: Int, val repsDone: Int)
 
@@ -288,7 +298,7 @@ class PlayerController @Inject constructor(
     }
 
     private fun SongEntity.toStep() = StudyStep(
-        songId = id, title = title, subtitle = keyName.orEmpty(), startMs = 0, mainStartMs = 0, endMs = durationMs,
+        songId = id, title = title, subtitle = keyName.orEmpty(), startMs = 0, mainStartMs = 0, mainEndMs = durationMs, endMs = durationMs,
         durationMs = (durationMs / speed.coerceAtLeast(0.1f)).toLong(),
     )
 
@@ -296,7 +306,7 @@ class PlayerController @Inject constructor(
         val speeds = repo.songs(bandId).associate { it.id to it.speed }
         val steps = segments.map { seg ->
             val speed = (speeds[seg.songId] ?: 1f).coerceAtLeast(0.1f)
-            StudyStep(seg.songId, seg.sectionName, seg.songTitle, seg.startMs, seg.sectionStartMs, seg.endMs, ((seg.endMs - seg.startMs) / speed).toLong())
+            StudyStep(seg.songId, seg.sectionName, seg.songTitle, seg.startMs, seg.sectionStartMs, seg.sectionEndMs, seg.endMs, ((seg.endMs - seg.startMs) / speed).toLong())
         }
         _state.update { it.copy(steps = steps) }
     }
@@ -432,7 +442,9 @@ class PlayerController @Inject constructor(
             list.forEachIndexed { i, sec ->
                 if (!filter(sec)) return@forEachIndexed
                 val start = beats.barsBefore(sec.startMs, b.prerollBars)
-                out += Segment(song.id, song.title, sec.id, sec.name, start, sec.startMs, list.endOf(i, song.durationMs))
+                val sectionEnd = list.endOf(i, song.durationMs)
+                val end = beats.barsAfter(sectionEnd, b.postrollBars, song.durationMs)
+                out += Segment(song.id, song.title, sec.id, sec.name, start, sec.startMs, sectionEnd, end)
             }
         }
         return out
