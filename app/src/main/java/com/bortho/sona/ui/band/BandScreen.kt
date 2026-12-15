@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
@@ -84,6 +85,8 @@ import com.bortho.sona.data.SongEntity
 import com.bortho.sona.data.SongStatus
 import com.bortho.sona.data.pauseSec
 import com.bortho.sona.player.PlayMode
+import com.bortho.sona.sync.AccountRepository
+import com.bortho.sona.sync.SyncManager
 import com.bortho.sona.ui.common.ActionIcon
 import com.bortho.sona.ui.common.BackButton
 import com.bortho.sona.ui.common.ConfirmDialog
@@ -94,6 +97,7 @@ import com.bortho.sona.ui.common.formatTime
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import sh.calvin.reorderable.ReorderableItem
@@ -101,7 +105,8 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 import javax.inject.Inject
 
 @HiltViewModel
-class BandViewModel @Inject constructor(private val repo: SonaRepository) : ViewModel() {
+class BandViewModel @Inject constructor(private val repo: SonaRepository, private val sync: SyncManager, accounts: AccountRepository) : ViewModel() {
+    val signedIn = accounts.account.map { it != null }.stateIn(viewModelScope, SharingStarted.Eagerly, accounts.account.value != null)
     private var bandId = -1L
     lateinit var band: StateFlow<BandEntity?>
     lateinit var songs: StateFlow<List<SongEntity>>
@@ -118,7 +123,12 @@ class BandViewModel @Inject constructor(private val repo: SonaRepository) : View
     fun import(uris: List<Uri>) = viewModelScope.launch { repo.importSongs(bandId, uris) }
     fun reorder(ids: List<Long>) = viewModelScope.launch { repo.reorder(bandId, ids) }
     fun rename(song: SongEntity, title: String) = viewModelScope.launch { repo.updateSong(song.copy(title = title.trim())) }
-    fun delete(song: SongEntity) = viewModelScope.launch { repo.deleteSong(song) }
+    fun delete(song: SongEntity) = viewModelScope.launch {
+        if (song.status == SongStatus.DOWNLOADING) sync.cancelDownload(song.id)
+        repo.deleteSong(song)
+    }
+    fun download(song: SongEntity) = sync.download(song.id)
+    fun downloadAll() = sync.downloadAll(bandId)
     fun reprocess(song: SongEntity) = viewModelScope.launch { repo.reprocess(song.id) }
     fun cancel(song: SongEntity) = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { repo.cancelProcessing(song.id) }
     fun saveBand(b: BandEntity) = viewModelScope.launch { repo.updateBand(b) }
@@ -139,6 +149,7 @@ fun BandScreen(
     val band by vm.band.collectAsState()
     val songs by vm.songs.collectAsState()
     val sections by vm.sections.collectAsState()
+    val signedIn by vm.signedIn.collectAsState()
     var editingBand by remember { mutableStateOf(false) }
     var deletingBand by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<SongEntity?>(null) }
@@ -171,6 +182,10 @@ fun BandScreen(
                     ActionIcon(Icons.Default.MoreVert, "Altro") { menu = true }
                     DropdownMenu(menu, { menu = false }, shape = MaterialTheme.shapes.large, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
                         DropdownMenuItem(text = { Text("Impostazioni band") }, leadingIcon = { Icon(Icons.Default.Settings, null) }, onClick = { menu = false; editingBand = true })
+                        // Audio of songs that is only (or newer) in the cloud.
+                        if (signedIn && songs.any { it.needsDownload() }) {
+                            DropdownMenuItem(text = { Text("Scarica tutto l'audio") }, leadingIcon = { Icon(Icons.Default.CloudDownload, null) }, onClick = { menu = false; vm.downloadAll() })
+                        }
                         DropdownMenuItem(text = { Text("Elimina band") }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { menu = false; deletingBand = true })
                     }
                 },
@@ -240,12 +255,14 @@ fun BandScreen(
                                 modifier = Modifier.draggableHandle(onDragStopped = { vm.reorder(order.map { it.id }) }).padding(8.dp),
                             )
                         },
-                        onClick = { if (song.status == SongStatus.READY) onOpenSong(song.id) },
+                        // A song only in the cloud opens too: the song screen downloads its audio first.
+                        onClick = { if (song.status == SongStatus.READY || song.canDownload() || song.status == SongStatus.DOWNLOADING) onOpenSong(song.id) },
                         onPlayFrom = { onPractice(PlayMode.SHOW, 2, song.id) },
                         onRename = { renaming = song },
                         onDelete = { deleting = song },
                         onReprocess = { vm.reprocess(song) },
                         onCancel = { vm.cancel(song) },
+                        onDownload = { vm.download(song) },
                     )
                 }
             }
@@ -288,6 +305,7 @@ private fun SongRow(
     onDelete: () -> Unit,
     onReprocess: () -> Unit,
     onCancel: () -> Unit,
+    onDownload: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     val motion = MaterialTheme.motionScheme
@@ -314,7 +332,14 @@ private fun SongRow(
                         song.keyName,
                         if (difficult > 0) "$difficult difficili" else null,
                         if (song.hasClick) "click" else null,
+                        if (song.remoteStemsVersion > song.stemsVersion) "audio aggiornato nel cloud" else null,
                     ).joinToString(" · ")
+                    SongStatus.REMOTE -> song.statusMessage ?: listOfNotNull(
+                        "Nel cloud",
+                        if (song.remoteStemsVersion > 0) "tocca per scaricare l'audio" else "audio non ancora caricato",
+                        song.durationMs.takeIf { it > 0 }?.let(::formatTime),
+                    ).joinToString(" · ")
+                    SongStatus.DOWNLOADING -> song.statusMessage ?: "Scaricamento audio…"
                     SongStatus.ERROR -> "Errore: ${song.statusMessage ?: ""}"
                     SongStatus.QUEUED, SongStatus.NEW -> "In coda per l'elaborazione"
                     SongStatus.PROCESSING -> song.statusMessage ?: "Elaborazione…"
@@ -324,7 +349,7 @@ private fun SongRow(
                     color = if (song.status == SongStatus.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 AnimatedVisibility(
-                    visible = song.status == SongStatus.PROCESSING,
+                    visible = song.status == SongStatus.PROCESSING || song.status == SongStatus.DOWNLOADING,
                     enter = fadeIn(motion.defaultEffectsSpec()) + expandVertically(motion.defaultSpatialSpec()),
                     exit = fadeOut(motion.fastEffectsSpec()) + shrinkVertically(motion.fastSpatialSpec()),
                 ) {
@@ -337,10 +362,16 @@ private fun SongRow(
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (song.status == SongStatus.ERROR) Icon(Icons.Default.ErrorOutline, null, tint = MaterialTheme.colorScheme.error)
+                AnimatedVisibility(song.canDownload(), enter = fadeIn(motion.defaultEffectsSpec()), exit = fadeOut(motion.fastEffectsSpec())) {
+                    ActionIcon(Icons.Default.CloudDownload, "Scarica l'audio", onClick = onDownload)
+                }
                 Box {
                     ActionIcon(Icons.Default.MoreVert, "Azioni") { menu = true }
                     DropdownMenu(menu, { menu = false }, shape = MaterialTheme.shapes.large, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
                         if (song.status == SongStatus.READY) DropdownMenuItem(text = { Text("Show da qui") }, leadingIcon = { Icon(Icons.Default.PlayArrow, null) }, onClick = { menu = false; onPlayFrom() })
+                        if (song.status == SongStatus.READY && song.needsDownload()) {
+                            DropdownMenuItem(text = { Text("Scarica audio aggiornato") }, leadingIcon = { Icon(Icons.Default.CloudDownload, null) }, onClick = { menu = false; onDownload() })
+                        }
                         DropdownMenuItem(text = { Text("Rinomina") }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { menu = false; onRename() })
                         if (song.status == SongStatus.READY || song.status == SongStatus.ERROR) {
                             DropdownMenuItem(text = { Text("Rielabora separazione") }, leadingIcon = { Icon(Icons.Default.Refresh, null) }, onClick = { menu = false; onReprocess() })
@@ -358,3 +389,10 @@ private fun SongRow(
         Text(song.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
+
+/** The cloud has audio this device lacks or has in an older version. */
+private fun SongEntity.needsDownload() =
+    remoteStemsVersion > stemsVersion && (status == SongStatus.READY || status == SongStatus.REMOTE || status == SongStatus.ERROR)
+
+/** Only in the cloud, with audio there to download. */
+private fun SongEntity.canDownload() = status == SongStatus.REMOTE && remoteStemsVersion > 0

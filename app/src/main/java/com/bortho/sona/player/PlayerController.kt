@@ -88,6 +88,8 @@ data class PlayerState(
     val error: String? = null,
     /** Steps of the current show/focus/review session (empty in single mode). */
     val steps: List<StudyStep> = emptyList(),
+    /** One-off information for the user (e.g. songs skipped because their audio is only in the cloud). */
+    val notice: String? = null,
 ) {
     /** Index of the current step in [steps]. */
     val stepIndex: Int get() = if (mode == PlayMode.SHOW) showIndex else segmentIndex
@@ -125,6 +127,8 @@ class PlayerController @Inject constructor(
     private var fadingOut = false
     /** Remembered across modes and app restarts (DataStore). */
     private var countInPref = true
+    /** Songs left out of the last focus/review session because their audio isn't on this device. */
+    private var skippedCloudSongs = 0
 
     init {
         scope.launch {
@@ -145,9 +149,11 @@ class PlayerController @Inject constructor(
     }
 
     fun startShow(bandId: Long, fromSongId: Long? = null) = startMode(PlayMode.SHOW) {
-        showSongs = repo.songs(bandId).filter { it.status == SongStatus.READY }
-        if (showSongs.isEmpty()) return@startMode fail("Nessun brano pronto nella scaletta")
-        _state.update { s -> s.copy(steps = showSongs.map { it.toStep() }) }
+        val all = repo.songs(bandId)
+        showSongs = all.filter { it.status == SongStatus.READY }
+        val inCloud = all.count { it.isCloudOnly() }
+        if (showSongs.isEmpty()) return@startMode fail(if (inCloud > 0) NO_LOCAL_AUDIO else "Nessun brano pronto nella scaletta")
+        _state.update { s -> s.copy(steps = showSongs.map { it.toStep() }, notice = skippedNotice(inCloud)) }
         val start = fromSongId?.let { id -> showSongs.indexOfFirst { it.id == id }.coerceAtLeast(0) } ?: 0
         playShowSong(start)
     }
@@ -155,8 +161,9 @@ class PlayerController @Inject constructor(
     /** Focus mode: only the difficult sections of the whole setlist, in order, with pre-roll and fades. */
     fun startFocus(bandId: Long, maxMastery: Int = 2) = startMode(PlayMode.FOCUS) {
         segments = buildSegments(bandId) { it.difficult && it.mastery <= maxMastery }
-        if (segments.isEmpty()) return@startMode fail("Nessuna sezione difficile da studiare")
+        if (segments.isEmpty()) return@startMode fail(if (skippedCloudSongs > 0) NO_LOCAL_AUDIO else "Nessuna sezione difficile da studiare")
         publishSegmentSteps(bandId)
+        _state.update { it.copy(notice = skippedNotice(skippedCloudSongs)) }
         playSegment(0)
     }
 
@@ -167,8 +174,9 @@ class PlayerController @Inject constructor(
         val sections = repo.bandSections(bandId).associateBy { it.id }
         val due = all.filter { (sections[it.sectionId]?.srsDueAt ?: 0) <= now }.ifEmpty { all }
         segments = due.sortedWith(compareBy({ sections[it.sectionId]?.mastery ?: 0 }, { sections[it.sectionId]?.srsDueAt ?: 0 }))
-        if (segments.isEmpty()) return@startMode fail("Nessuna sezione difficile da ripassare")
+        if (segments.isEmpty()) return@startMode fail(if (skippedCloudSongs > 0) NO_LOCAL_AUDIO else "Nessuna sezione difficile da ripassare")
         publishSegmentSteps(bandId)
+        _state.update { it.copy(notice = skippedNotice(skippedCloudSongs)) }
         playSegment(0)
     }
 
@@ -326,10 +334,18 @@ class PlayerController @Inject constructor(
 
     private fun fail(message: String) = _state.update { it.copy(loading = false, error = message) }
 
+    private fun SongEntity.isCloudOnly() = status == SongStatus.REMOTE || status == SongStatus.DOWNLOADING
+
+    private fun skippedNotice(count: Int): String? = when (count) {
+        0 -> null
+        1 -> "1 brano saltato: il suo audio è solo nel cloud (scaricalo dalla scaletta)"
+        else -> "$count brani saltati: il loro audio è solo nel cloud (scaricalo dalla scaletta)"
+    }
+
     /** Loads a song into the engine (if not already loaded) and keeps its mix in sync with DB edits. */
     private suspend fun loadSong(songId: Long): SongEntity? {
         val song = repo.song(songId) ?: return null.also { fail("Brano non trovato") }
-        if (song.status != SongStatus.READY) return null.also { fail("Il brano non è ancora pronto") }
+        if (song.status != SongStatus.READY) return null.also { fail(if (song.isCloudOnly()) "L'audio del brano non è ancora su questo dispositivo" else "Il brano non è ancora pronto") }
         band = repo.band(song.bandId)
         val sections = repo.sections(songId)
         _state.update { it.copy(loading = true, bandId = song.bandId, song = song, sections = sections, durationMs = song.durationMs) }
@@ -436,7 +452,9 @@ class PlayerController @Inject constructor(
         band = b
         val sections = repo.bandSections(bandId).groupBy { it.songId }
         val out = mutableListOf<Segment>()
-        for (song in repo.songs(bandId).filter { it.status == SongStatus.READY }) {
+        val all = repo.songs(bandId)
+        skippedCloudSongs = all.count { song -> song.isCloudOnly() && sections[song.id].orEmpty().any(filter) }
+        for (song in all.filter { it.status == SongStatus.READY }) {
             val list = sections[song.id].orEmpty()
             val beats = song.beats()
             list.forEachIndexed { i, sec ->
@@ -513,5 +531,9 @@ class PlayerController @Inject constructor(
             val coarse = if (playing && pos >= s.positionMs && pos - s.positionMs < 250) s.positionMs else pos
             s.copy(positionMs = coarse, isPlaying = playing, sectionIndex = idx, loopCount = loops, speedTrainer = trainer)
         }
+    }
+
+    private companion object {
+        const val NO_LOCAL_AUDIO = "L'audio dei brani è solo nel cloud: scaricalo dalla scaletta (menu ⋮ › Scarica tutto l'audio)"
     }
 }

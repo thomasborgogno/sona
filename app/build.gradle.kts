@@ -6,6 +6,8 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+    // Firebase config from app/google-services.json (gitignored; CI writes it from the GOOGLE_SERVICES_JSON secret).
+    alias(libs.plugins.google.services)
 }
 
 // Release version: CI passes the tag (-PsonaVersion=1.2.3 for v1.2.3). versionCode is derived from it so it always
@@ -125,6 +127,14 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.reorderable)
 
+    // Account and cloud sync: Firebase Auth (Google via Credential Manager), Firestore, Cloud Storage.
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    implementation(libs.firebase.firestore)
+    implementation(libs.firebase.storage)
+    implementation(libs.kotlinx.coroutines.play.services)
+
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.sqlite.jdbc)
 }

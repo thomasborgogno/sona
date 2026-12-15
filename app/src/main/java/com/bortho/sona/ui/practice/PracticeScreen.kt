@@ -39,6 +39,8 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -104,7 +106,11 @@ fun PracticeScreen(bandId: Long, mode: PlayMode, maxMastery: Int, fromSongId: Lo
     val step = s.steps.getOrNull(stepIndex)
     // The bars follow the engine position only once the step's song is loaded.
     val live = step != null && !s.loading && s.song?.id == step.songId
+    // E.g. songs skipped because their audio is only in the cloud.
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(s.notice) { s.notice?.let { snackbar.showSnackbar(it, withDismissAction = true) } }
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text(title) },

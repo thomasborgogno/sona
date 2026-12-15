@@ -1,5 +1,6 @@
 package com.bortho.sona.ui.settings
 
+import android.app.Activity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
@@ -49,6 +50,12 @@ import com.bortho.sona.data.AppSettings
 import com.bortho.sona.data.SettingsRepository
 import com.bortho.sona.data.SpeedTrainerSettings
 import com.bortho.sona.ui.common.BackButton
+import com.bortho.sona.sync.AccountRepository
+import com.bortho.sona.sync.CodeRequest
+import com.google.firebase.auth.PhoneAuthProvider
+import com.bortho.sona.sync.SignInResult
+import com.bortho.sona.sync.SyncManager
+import com.bortho.sona.sync.SyncStatus
 import com.bortho.sona.work.OnDeviceModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,8 +65,54 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
-class SettingsViewModel @Inject constructor(private val settings: SettingsRepository, private val model: OnDeviceModel) : ViewModel() {
+class SettingsViewModel @Inject constructor(
+    private val settings: SettingsRepository,
+    private val model: OnDeviceModel,
+    private val accounts: AccountRepository,
+    private val sync: SyncManager,
+) : ViewModel() {
     val state = settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+    val syncStatus = sync.status.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SyncStatus(account = accounts.account.value))
+    val signingIn = MutableStateFlow(false)
+    val accountError = MutableStateFlow<String?>(null)
+
+    /** Phone sign-in: number → SMS code → signed in. */
+    sealed interface PhoneStep {
+        data object EnterNumber : PhoneStep
+        data class EnterCode(val phone: String, val verificationId: String, val resend: PhoneAuthProvider.ForceResendingToken) : PhoneStep
+    }
+    val phoneStep = MutableStateFlow<PhoneStep>(PhoneStep.EnterNumber)
+
+    /** Needs the Activity: Firebase may show a reCAPTCHA page over it. */
+    fun requestCode(activity: Activity, input: String, resend: PhoneAuthProvider.ForceResendingToken? = null) = viewModelScope.launch {
+        accountError.value = null
+        val phone = AccountRepository.normalizePhone(input) ?: run { accountError.value = "Numero di telefono non valido"; return@launch }
+        signingIn.value = true
+        when (val r = accounts.requestCode(activity, phone, resend)) {
+            is CodeRequest.Sent -> phoneStep.value = PhoneStep.EnterCode(phone, r.verificationId, r.resendToken)
+            CodeRequest.SignedIn -> { phoneStep.value = PhoneStep.EnterNumber; sync.syncNow() }
+            is CodeRequest.Failed -> accountError.value = "Accesso non riuscito: ${r.message}"
+        }
+        signingIn.value = false
+    }
+
+    fun verifyCode(code: String) = viewModelScope.launch {
+        val step = phoneStep.value as? PhoneStep.EnterCode ?: return@launch
+        accountError.value = null
+        signingIn.value = true
+        when (val r = accounts.verifyCode(step.verificationId, code)) {
+            SignInResult.Success -> { phoneStep.value = PhoneStep.EnterNumber; sync.syncNow() }
+            SignInResult.Cancelled -> Unit
+            is SignInResult.Failed -> accountError.value = r.message
+        }
+        signingIn.value = false
+    }
+
+    fun changeNumber() { accountError.value = null; phoneStep.value = PhoneStep.EnterNumber }
+
+    fun signOut() = accounts.signOut()
+    fun syncNow() = sync.syncNow()
+    fun setWifiOnly(enabled: Boolean) = sync.setWifiOnly(enabled)
     val modelReady = MutableStateFlow(model.isReady())
     val modelProgress = MutableStateFlow<Float?>(null)
     val modelError = MutableStateFlow<String?>(null)
@@ -100,6 +153,8 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) 
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            AccountGroup(vm)
+
             SettingsGroup("Separazione sul dispositivo") {
                 Text(
                     if (ready) "Modello Demucs pronto." else "Il modello Demucs (~55 MB) viene scaricato una volta sola. Si scarica anche in automatico alla prima elaborazione.",
@@ -138,7 +193,7 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) 
 
 /** A settings group on a large rounded container (readable on the pitch-black background). */
 @Composable
-private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
     Card(
         Modifier.widthIn(max = 760.dp).fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,

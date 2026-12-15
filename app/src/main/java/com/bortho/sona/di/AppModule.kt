@@ -36,7 +36,10 @@ import javax.inject.Singleton
 object AppModule {
     @Provides @Singleton
     fun database(@ApplicationContext context: Context): SonaDatabase =
-        Room.databaseBuilder(context, SonaDatabase::class.java, "sona.db").build()
+        Room.databaseBuilder(context, SonaDatabase::class.java, "sona.db")
+            .addMigrations(SonaDatabase.MIGRATION_2_3)
+            .addCallback(SonaDatabase.CALLBACK)
+            .build()
 
     @Provides @Singleton
     fun okHttp(): OkHttpClient = OkHttpClient.Builder()

@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -61,4 +62,52 @@ class SettingsRepository @Inject constructor(@ApplicationContext private val con
         it[Keys.stStart] = s.startPercent; it[Keys.stStep] = s.stepPercent
         it[Keys.stTarget] = s.targetPercent; it[Keys.stReps] = s.repsPerStep
     }
+}
+
+/** Cloud sync bookkeeping and preferences (same DataStore file as [SettingsRepository]). */
+data class SyncPrefsState(
+    /** Stem uploads in the background only on unmetered networks (downloads the user asks for always run). */
+    val wifiOnly: Boolean = true,
+    val lastSyncAt: Long? = null,
+    /** Italian message of the last failed sync, null after a successful one. */
+    val lastError: String? = null,
+    /** Cloud storage for the audio isn't set up / reachable: data sync goes on, stems wait. */
+    val storageUnavailable: Boolean = false,
+)
+
+@Singleton
+class SyncPrefs @Inject constructor(@ApplicationContext private val context: Context) {
+    private object Keys {
+        val wifiOnly = booleanPreferencesKey("sync_wifi_only")
+        val lastSyncAt = longPreferencesKey("sync_last_at")
+        val lastError = stringPreferencesKey("sync_last_error")
+        val storageUnavailable = booleanPreferencesKey("sync_storage_unavailable")
+        val uid = stringPreferencesKey("sync_uid")
+        fun watermark(kind: String) = stringPreferencesKey("sync_wm_$kind")
+    }
+
+    val state: Flow<SyncPrefsState> = context.dataStore.data.map { p ->
+        SyncPrefsState(
+            wifiOnly = p[Keys.wifiOnly] ?: true,
+            lastSyncAt = p[Keys.lastSyncAt],
+            lastError = p[Keys.lastError],
+            storageUnavailable = p[Keys.storageUnavailable] ?: false,
+        )
+    }
+
+    suspend fun current(): SyncPrefsState = state.first()
+    suspend fun setWifiOnly(v: Boolean) = context.dataStore.edit { it[Keys.wifiOnly] = v }
+    suspend fun setStorageUnavailable(v: Boolean) = context.dataStore.edit { it[Keys.storageUnavailable] = v }
+    suspend fun setResult(at: Long?, error: String?) = context.dataStore.edit { p ->
+        at?.let { p[Keys.lastSyncAt] = it }
+        if (error == null) p.remove(Keys.lastError) else p[Keys.lastError] = error
+    }
+
+    /** Uid of the account the local rows were last synced with. */
+    suspend fun syncedUid(): String? = context.dataStore.data.first()[Keys.uid]
+    suspend fun setSyncedUid(uid: String) = context.dataStore.edit { it[Keys.uid] = uid }
+
+    /** Pull watermark per collection (opaque token of the remote store), null = pull everything. */
+    suspend fun watermark(kind: String): String? = context.dataStore.data.first()[Keys.watermark(kind)]
+    suspend fun setWatermark(kind: String, token: String?) = context.dataStore.edit { if (token == null) it.remove(Keys.watermark(kind)) else it[Keys.watermark(kind)] = token }
 }

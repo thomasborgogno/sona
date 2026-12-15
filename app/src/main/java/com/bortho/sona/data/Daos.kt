@@ -84,3 +84,75 @@ interface SectionDao {
         insertAll(sections)
     }
 }
+
+/** What is waiting for the cloud: drives the debounced sync trigger and the sync status. */
+data class SyncBacklog(
+    /** Dirty rows plus tombstones. */
+    val dirty: Int,
+    /** Latest local change (or stems change): a new value means something new to push. */
+    val latest: Long,
+    /** Songs whose local stems are newer than the ones in cloud storage. */
+    val pendingUploads: Int,
+)
+
+@Dao
+interface SyncDao {
+    @Query("SELECT * FROM bands WHERE cloudId = :cloudId") suspend fun band(cloudId: String): BandEntity?
+    @Query("SELECT * FROM songs WHERE cloudId = :cloudId") suspend fun song(cloudId: String): SongEntity?
+    @Query("SELECT * FROM sections WHERE cloudId = :cloudId") suspend fun section(cloudId: String): SectionEntity?
+
+    @Query("SELECT cloudId FROM bands WHERE id = :id") suspend fun bandCloudId(id: Long): String?
+    @Query("SELECT cloudId FROM songs WHERE id = :id") suspend fun songCloudId(id: Long): String?
+
+    @Query("SELECT * FROM bands WHERE updatedAt > syncedAt") suspend fun dirtyBands(): List<BandEntity>
+    @Query("SELECT * FROM songs WHERE updatedAt > syncedAt") suspend fun dirtySongs(): List<SongEntity>
+    @Query("SELECT * FROM sections WHERE updatedAt > syncedAt") suspend fun dirtySections(): List<SectionEntity>
+
+    @Query("UPDATE bands SET syncedAt = :at WHERE id = :id") suspend fun markBandSynced(id: Long, at: Long)
+    @Query("UPDATE songs SET syncedAt = :at WHERE id = :id") suspend fun markSongSynced(id: Long, at: Long)
+    @Query("UPDATE sections SET syncedAt = :at WHERE id = :id") suspend fun markSectionSynced(id: Long, at: Long)
+
+    @Query("SELECT * FROM tombstones ORDER BY deletedAt") suspend fun tombstones(): List<TombstoneEntity>
+    @Query("SELECT * FROM tombstones WHERE cloudId = :cloudId") suspend fun tombstone(cloudId: String): TombstoneEntity?
+    /** Removes a tombstone once pushed, unless it was rewritten meanwhile. */
+    @Query("DELETE FROM tombstones WHERE cloudId = :cloudId AND deletedAt = :deletedAt") suspend fun removeTombstone(cloudId: String, deletedAt: Long)
+    @Query("DELETE FROM tombstones WHERE cloudId = :cloudId") suspend fun dropTombstone(cloudId: String)
+
+    @Query("UPDATE sync_flag SET applying = :applying WHERE id = 1") suspend fun setApplying(applying: Int)
+
+    /** Songs with local stems newer than the cloud ones. */
+    @Query("SELECT * FROM songs WHERE status = 'READY' AND stemsVersion > remoteStemsVersion ORDER BY bandId, position")
+    suspend fun songsToUpload(): List<SongEntity>
+
+    /** Songs whose cloud stems are newer than the local ones (or missing locally). */
+    @Query("SELECT * FROM songs WHERE bandId = :bandId AND remoteStemsVersion > stemsVersion AND status IN ('READY', 'REMOTE', 'ERROR') ORDER BY position")
+    suspend fun songsToDownload(bandId: Long): List<SongEntity>
+
+    @Query("UPDATE songs SET remoteStemsVersion = :version, remoteStemFiles = :files WHERE id = :id")
+    suspend fun setRemoteStems(id: Long, version: Long, files: String?)
+
+    @Query("UPDATE songs SET status = :status, statusMessage = :message, progress = :progress, stemsVersion = :stemsVersion WHERE id = :id")
+    suspend fun setDownloaded(id: Long, status: SongStatus, message: String?, progress: Float, stemsVersion: Long)
+
+    @Query(
+        """
+        SELECT
+          (SELECT COUNT(*) FROM bands WHERE updatedAt > syncedAt) + (SELECT COUNT(*) FROM songs WHERE updatedAt > syncedAt)
+            + (SELECT COUNT(*) FROM sections WHERE updatedAt > syncedAt) + (SELECT COUNT(*) FROM tombstones) AS dirty,
+          MAX(COALESCE((SELECT MAX(updatedAt) FROM bands), 0), COALESCE((SELECT MAX(updatedAt) FROM songs), 0),
+            COALESCE((SELECT MAX(updatedAt) FROM sections), 0), COALESCE((SELECT MAX(deletedAt) FROM tombstones), 0),
+            COALESCE((SELECT MAX(stemsVersion) FROM songs), 0)) AS latest,
+          (SELECT COUNT(*) FROM songs WHERE status = 'READY' AND stemsVersion > remoteStemsVersion) AS pendingUploads
+        """,
+    )
+    fun observeBacklog(): Flow<SyncBacklog>
+
+    // ---- account change: the rows become new to the other account's cloud ----
+    @Query("UPDATE bands SET cloudId = lower(hex(randomblob(16))), syncedAt = 0, updatedAt = MAX(updatedAt, :now)")
+    suspend fun rebindBands(now: Long)
+    @Query("UPDATE songs SET cloudId = lower(hex(randomblob(16))), syncedAt = 0, updatedAt = MAX(updatedAt, :now), remoteStemsVersion = 0, remoteStemFiles = NULL")
+    suspend fun rebindSongs(now: Long)
+    @Query("UPDATE sections SET cloudId = lower(hex(randomblob(16))), syncedAt = 0, updatedAt = MAX(updatedAt, :now)")
+    suspend fun rebindSections(now: Long)
+    @Query("DELETE FROM tombstones") suspend fun clearTombstones()
+}

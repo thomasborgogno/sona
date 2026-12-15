@@ -1,0 +1,31 @@
+rules_version = '2';
+
+// Sóna stems: bands/{bandCloudId}/songs/{songCloudId}/{file}. Only members of the band (as listed in its Firestore
+// document) can read or write them. Cross-service rule: needs Firestore and Storage in the same project, and the
+// Storage service agent allowed to read Firestore (granted when deploying these rules from the console/CLI).
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isBandMember(bandId) {
+      return request.auth != null
+        && request.auth.uid in firestore.get(/databases/(default)/documents/bands/$(bandId)).data.members;
+    }
+
+    match /bands/{bandId}/songs/{songId}/{file} {
+      allow read, delete: if isBandMember(bandId);
+      allow create, update: if isBandMember(bandId)
+        && file.matches('^([a-z]+[.]ogg|peaks[.]bin)$')
+        && request.resource.size <= 50 * 1024 * 1024
+        && (request.resource.contentType == 'audio/ogg' || request.resource.contentType == 'application/octet-stream');
+    }
+
+    // Listing a song's folder (to delete it).
+    match /bands/{bandId}/{allPaths=**} {
+      allow list: if isBandMember(bandId);
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

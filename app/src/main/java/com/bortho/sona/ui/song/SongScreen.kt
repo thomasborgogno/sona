@@ -126,6 +126,11 @@ import com.bortho.sona.ui.common.connectedToggleShapes
 import com.bortho.sona.ui.common.formatTime
 import com.bortho.sona.ui.common.sonaToggleColors
 import com.bortho.sona.ui.theme.sectionColor
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.foundation.layout.widthIn
+import com.bortho.sona.data.SongStatus
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -138,6 +143,7 @@ fun SongScreen(songId: Long, onBack: () -> Unit, vm: SongViewModel = hiltViewMod
     val busy by vm.busy.collectAsState()
     val suggestion by vm.offsetSuggestion.collectAsState()
     val message by vm.message.collectAsState()
+    val cloudSong by vm.cloudSong.collectAsState()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it); vm.message.value = null } }
     LaunchedEffect(state.error) { state.error?.let { snackbar.showSnackbar(it) } }
@@ -150,7 +156,7 @@ fun SongScreen(songId: Long, onBack: () -> Unit, vm: SongViewModel = hiltViewMod
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
-                title = { Text(song?.title ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(song?.title ?: cloudSong?.title ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 subtitle = {
                     if (song != null) Text(
                         listOfNotNull(song.keyName, song.bpm?.let { "%.0f BPM".format(it) }, formatTime(song.durationMs)).joinToString(" · "),
@@ -179,7 +185,12 @@ fun SongScreen(songId: Long, onBack: () -> Unit, vm: SongViewModel = hiltViewMod
         ) { loaded ->
         if (!loaded || song == null || band == null) {
             Column(Modifier.fillMaxSize().padding(padding), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                if (state.error == null) { LoadingIndicator(); Spacer(Modifier.height(8.dp)); Text("Caricamento…") } else Text(state.error!!)
+                val cloud = cloudSong
+                when {
+                    cloud != null -> CloudDownloadPanel(cloud, onRetry = vm::retryDownload)
+                    state.error == null -> { LoadingIndicator(); Spacer(Modifier.height(8.dp)); Text("Caricamento…") }
+                    else -> Text(state.error!!)
+                }
             }
             return@AnimatedContent
         }
@@ -648,4 +659,37 @@ private fun TransitionDialog(song: SongEntity, band: BandEntity?, onDismiss: () 
         confirmButton = { DialogButton("Salva") { onSave(note.trim(), pause.toIntOrNull()) } },
         dismissButton = { DialogButton("Annulla", onClick = onDismiss) },
     )
+}
+
+/** Shown while the audio of a song that is only in the cloud is downloaded (or can't be). */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun CloudDownloadPanel(song: SongEntity, onRetry: () -> Unit) {
+    val motion = MaterialTheme.motionScheme
+    Card(
+        Modifier.padding(32.dp).widthIn(max = 520.dp).fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+    ) {
+        Column(Modifier.padding(24.dp).fillMaxWidth().animateContentSize(motion.defaultSpatialSpec()), horizontalAlignment = Alignment.CenterHorizontally) {
+            val downloading = song.status == SongStatus.DOWNLOADING
+            if (downloading) ContainedLoadingIndicator() else Icon(Icons.Default.CloudDownload, null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.height(16.dp))
+            Text(if (downloading) "Scaricamento dell'audio dal cloud" else "Audio nel cloud", style = MaterialTheme.typography.titleLargeEmphasized)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                song.statusMessage ?: if (song.remoteStemsVersion > 0) "L'audio di questo brano non è ancora su questo dispositivo." else "L'audio di questo brano non è ancora stato caricato nel cloud dal dispositivo che lo ha elaborato.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+            )
+            AnimatedVisibility(downloading, enter = fadeIn(motion.defaultEffectsSpec()) + expandVertically(motion.defaultSpatialSpec()), exit = fadeOut(motion.fastEffectsSpec()) + shrinkVertically(motion.fastSpatialSpec())) {
+                val progress by animateFloatAsState(song.progress, motion.slowEffectsSpec(), label = "download")
+                LinearWavyProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(top = 16.dp))
+            }
+            AnimatedVisibility(!downloading && song.remoteStemsVersion > 0, enter = fadeIn(motion.defaultEffectsSpec()), exit = fadeOut(motion.fastEffectsSpec())) {
+                FilledTonalButton(onClick = onRetry, shapes = ButtonDefaults.shapes(), modifier = Modifier.padding(top = 16.dp)) {
+                    Icon(Icons.Default.CloudDownload, null); Spacer(Modifier.width(8.dp)); Text("Scarica l'audio")
+                }
+            }
+        }
+    }
 }

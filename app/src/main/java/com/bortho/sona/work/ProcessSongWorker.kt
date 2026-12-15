@@ -162,7 +162,10 @@ class ProcessSongWorker @AssistedInject constructor(
             pcmCache.invalidate(songId)
             source?.delete()
 
-            songs.get(songId)?.let { songs.update(it.copy(status = SongStatus.READY, statusMessage = null, progress = 1f, stemLayout = layout)) }
+            // New stems version: the sync uploads them.
+            songs.get(songId)?.let {
+                songs.update(it.copy(status = SongStatus.READY, statusMessage = null, progress = 1f, stemLayout = layout, stemsVersion = System.currentTimeMillis()))
+            }
             Result.success()
         } catch (e: CancellationException) {
             songs.setStatus(songId, SongStatus.ERROR, "Elaborazione interrotta", 0f)

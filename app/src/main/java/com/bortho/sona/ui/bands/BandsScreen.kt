@@ -23,6 +23,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialShapes
@@ -51,7 +53,10 @@ import com.bortho.sona.data.BandEntity
 import com.bortho.sona.data.GuitarMode
 import com.bortho.sona.data.SonaRepository
 import com.bortho.sona.ui.band.BandEditDialog
+import com.bortho.sona.sync.SyncManager
+import com.bortho.sona.sync.SyncStatus
 import com.bortho.sona.ui.common.ActionIcon
+import com.bortho.sona.ui.settings.CloudStatusIcon
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
@@ -59,8 +64,9 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
-class BandsViewModel @Inject constructor(private val repo: SonaRepository) : ViewModel() {
+class BandsViewModel @Inject constructor(private val repo: SonaRepository, sync: SyncManager) : ViewModel() {
     val bands = repo.observeBands().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val syncStatus = sync.status.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SyncStatus())
     fun create(band: BandEntity) = viewModelScope.launch { repo.createBand(band) }
 }
 
@@ -68,6 +74,7 @@ class BandsViewModel @Inject constructor(private val repo: SonaRepository) : Vie
 @Composable
 fun BandsScreen(onOpenBand: (Long) -> Unit, onTuner: () -> Unit, onSettings: () -> Unit, vm: BandsViewModel = hiltViewModel()) {
     val bands by vm.bands.collectAsState()
+    val sync by vm.syncStatus.collectAsState()
     var adding by remember { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val listState = rememberLazyListState()
@@ -77,6 +84,11 @@ fun BandsScreen(onOpenBand: (Long) -> Unit, onTuner: () -> Unit, onSettings: () 
             LargeFlexibleTopAppBar(
                 title = { Text("Sóna") },
                 actions = {
+                    // Sync state at a glance when signed in; opens the account settings.
+                    val motion = MaterialTheme.motionScheme
+                    AnimatedVisibility(sync.account != null, enter = fadeIn(motion.defaultEffectsSpec()), exit = fadeOut(motion.fastEffectsSpec())) {
+                        IconButton(onClick = onSettings, shapes = IconButtonDefaults.shapes()) { CloudStatusIcon(sync) }
+                    }
                     ActionIcon(Icons.Default.GraphicEq, "Accordatore", onClick = onTuner)
                     ActionIcon(Icons.Default.Settings, "Impostazioni", onClick = onSettings)
                 },

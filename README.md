@@ -28,6 +28,8 @@ The app's user interface is in Italian.
   difficult sections of the whole setlist, with fades) and **smart review** (spaced repetition, mastery level per
   section).
 - Built-in **tuner**.
+- Optional **Google account and cloud sync** (Firebase): bands, setlists, sections, mixer settings and practice state
+  on all your devices, stems included (downloaded on demand). Without an account everything works offline.
 - Screen kept on while practising, dark theme.
 
 ## Architecture
@@ -38,9 +40,27 @@ The app's user interface is in Italian.
 | `:audioengine` | Native playback engine (C++, Oboe + Signalsmith Stretch): multiple synchronised tracks, per-section gain automation, loops, count-in, metronome |
 | `:processing` | Opus decoding/encoding (MediaCodec), on-device Demucs (demucs.cpp + Eigen, multi-core optimised), MVSEP client |
 | `:analysis` | Kotlin DSP: beat tracking, key detection, structure, click alignment, pitch detection (YIN) |
-| `:app` | Jetpack Compose UI, Room, WorkManager (processing in a foreground service), Hilt |
+| `:app` | Jetpack Compose UI, Room, WorkManager (processing in a foreground service), Hilt, cloud sync (`sync/`) |
 
 Stems are stored as Opus (about 150 MB for 2 hours of repertoire) and decoded into a PCM cache for playback.
+
+### Cloud sync
+
+Offline-first: Room stays the source of truth for the UI; a WorkManager job syncs with Firebase when signed in
+(at start-up, ~10 s after local changes, every 6 hours).
+
+- **Firestore**, band-centric for future sharing: top-level `bands`, `songs` (`bandId`) and `sections` (`songId`,
+  `bandId`) documents, each with `ownerUid` and `members`. Deletions are soft (`deleted: true`).
+- **Cloud Storage** for the stems: `bands/{band}/songs/{song}/{file}` (`*.ogg`, `peaks.bin`), compared by MD5.
+  Uploads in the background (Wi-Fi only by default), downloads on demand (opening a song, "Scarica tutto l'audio").
+- **Local bookkeeping**: every row has a `cloudId`, `updatedAt` and `syncedAt` (dirty when `updatedAt > syncedAt`).
+  SQLite triggers (`data/SyncSchema.kt`) bump `updatedAt` when a synced column changes and write tombstones on
+  deletes (FK cascades included); the sync engine writes remote values with the triggers switched off.
+- **Algorithm** (`sync/SyncEngine.kt`): incremental pull per collection (watermark on the server write time), bands
+  before songs before sections so foreign keys resolve through cloud ids, last-write-wins on `updatedAt` for
+  conflicting changes; then push of dirty rows and tombstones; then stems.
+- Security rules and indexes: `firestore.rules`, `firestore.indexes.json`, `storage.rules`
+  (`firebase deploy --only firestore` / `--only storage`, project in `.firebaserc`).
 
 ## Build
 
@@ -52,6 +72,9 @@ Requirements: a recent Android Studio, JDK 17+, Android SDK 37, NDK `29.0.142068
 ```
 
 - `minSdk` 36 (Android 16), ABIs `arm64-v8a` and `x86_64`.
+- Firebase config: `app/google-services.json` (gitignored), from the Firebase console or
+  `firebase apps:sdkconfig ANDROID <app id> --project sona-app-zvfg`. Google sign-in needs the Google provider enabled
+  in Authentication and the debug/release SHA-1 fingerprints registered for the Android app.
 - The first time on-device separation runs, the app downloads the Demucs model (~55 MB) from Hugging Face.
 - For MVSEP, enter your own API token in the app's Settings (it is never stored in the repository).
 - Native Demucs benchmark: configure CMake with `-DSONA_DEMUCS_BENCH=ON` (see `processing/src/main/cpp/bench/`).
@@ -69,13 +92,14 @@ git push origin v1.0.0
 A tag with a suffix (`v1.0.0-rc1`) becomes a pre-release. The version name comes from the tag and the version
 code is derived from it (`1.2.3` → `10203`).
 
-Required repository secrets: `KEYSTORE_BASE64` (the release keystore, base64-encoded), `KEYSTORE_PASSWORD`,
-`KEY_ALIAS`, `KEY_PASSWORD`. Locally, the same values can go in a gitignored `keystore.properties`
+Required repository secrets: `GOOGLE_SERVICES_JSON` (`app/google-services.json`, base64-encoded; CI needs it too),
+`KEYSTORE_BASE64` (the release keystore, base64-encoded), `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`. Locally, the same values can go in a gitignored `keystore.properties`
 (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`); without a keystore the release APK is left unsigned.
 
 ## Status
 
-To do: cloud sync, sharing with the other guitarist, multitrack import, GPU inference for Demucs.
+To do: sharing a band with the other guitarist (the cloud model is ready for it; per-user practice data still to
+split), multitrack import, GPU inference for Demucs.
 
 ## Third-party licenses
 

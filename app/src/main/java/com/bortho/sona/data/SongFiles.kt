@@ -23,6 +23,10 @@ class SongFiles @Inject constructor(@ApplicationContext private val context: Con
     fun source(songId: Long): File? = songDir(songId).listFiles()?.firstOrNull { it.name.startsWith("source.") }
     fun peaks(songId: Long) = File(songDir(songId), "peaks.bin")
 
+    /** Persistent files synced to the cloud (stems and waveform), by file name. Never the source or partial files. */
+    fun syncedFiles(songId: Long): Map<String, File> =
+        songDir(songId).listFiles().orEmpty().filter { it.isFile && it.length() > 0 && isSyncedName(it.name) }.associateBy { it.name }
+
     fun pcmDir(songId: Long) = File(context.cacheDir, "pcm/$songId").apply { mkdirs() }
     fun pcm(songId: Long, stem: Stem) = File(pcmDir(songId), "${stem.fileName}.pcm")
     fun workDir(songId: Long) = File(context.cacheDir, "work/$songId").apply { mkdirs() }
@@ -39,5 +43,9 @@ class SongFiles @Inject constructor(@ApplicationContext private val context: Con
 
     companion object {
         const val PEAK_WINDOW_MS = 50
+        private val SYNCED_NAME = Regex("^(?:[a-z]+\\.ogg|peaks\\.bin)$")
+
+        /** Names of stems/peaks files (also guards file names coming from the cloud against path tricks). */
+        fun isSyncedName(name: String) = SYNCED_NAME.matches(name)
     }
 }

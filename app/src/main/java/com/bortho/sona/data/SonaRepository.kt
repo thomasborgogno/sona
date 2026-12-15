@@ -124,7 +124,9 @@ class SonaRepository @Inject constructor(
         work.deleteRecursively()
         pcmCache.invalidate(songId, stem)
         val song = songs.get(songId) ?: return@withContext null
-        songs.update(if (stem == Stem.CLICK) song.copy(hasClick = true) else song.copy(hasCounter = true))
+        // New stems version: the sync uploads the changed files.
+        val now = System.currentTimeMillis()
+        songs.update(if (stem == Stem.CLICK) song.copy(hasClick = true, stemsVersion = now) else song.copy(hasCounter = true, stemsVersion = now))
         if (stem == Stem.CLICK) suggestInEarOffset(songId) else null
     }
 
@@ -132,7 +134,8 @@ class SonaRepository @Inject constructor(
         files.stem(songId, stem).delete()
         pcmCache.invalidate(songId, stem)
         val song = songs.get(songId) ?: return
-        songs.update(if (stem == Stem.CLICK) song.copy(hasClick = false) else song.copy(hasCounter = false))
+        val now = System.currentTimeMillis()
+        songs.update(if (stem == Stem.CLICK) song.copy(hasClick = false, stemsVersion = now) else song.copy(hasCounter = false, stemsVersion = now))
     }
 
     /** Aligns the click with the drums, which live in the "rest" stem. */
@@ -162,7 +165,7 @@ class SonaRepository @Inject constructor(
         val cur = list[idx]
         val end = list.endOf(idx, song.durationMs)
         if (atMs - cur.startMs < MIN_SECTION_MS || end - atMs < MIN_SECTION_MS) return
-        sections.insert(cur.copy(id = 0, startMs = atMs, name = newName ?: cur.name, srsDueAt = 0, srsReps = 0, srsIntervalDays = 0f))
+        sections.insert(cur.copy(id = 0, cloudId = newCloudId(), startMs = atMs, name = newName ?: cur.name, srsDueAt = 0, srsReps = 0, srsIntervalDays = 0f))
     }
 
     /** Merges a section into the previous one (the first section is merged with the next). */

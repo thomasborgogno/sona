@@ -1,0 +1,71 @@
+rules_version = '2';
+
+// Sóna cloud sync. Top-level collections bands, songs, sections; every document carries ownerUid (the band owner)
+// and members (uids allowed to read and write it), so no rule needs an extra read.
+// Only the owner can change members or ownership (to share a band with the other guitarist later).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // Kept to a plain "uid in members": list queries (whereArrayContains members == uid) are only allowed when
+    // Firestore can prove the rule from the query constraints, and extra conditions (e.g. "is list") break that.
+    function isMember() {
+      return signedIn() && request.auth.uid in resource.data.members;
+    }
+
+    // Shape common to every synced document.
+    function validDoc(d) {
+      return d.members is list
+        && d.members.size() > 0
+        && d.members.size() <= 20
+        && d.ownerUid is string
+        && d.ownerUid in d.members
+        && d.updatedAt is int
+        && d.deleted is bool
+        && request.auth.uid in d.members;
+    }
+
+    function canCreate() {
+      return signedIn() && validDoc(request.resource.data);
+    }
+
+    // Members may edit, but only the owner may change who the members are (or hand the band over).
+    function canUpdate() {
+      return isMember()
+        && validDoc(request.resource.data)
+        && (
+          (request.resource.data.members == resource.data.members && request.resource.data.ownerUid == resource.data.ownerUid)
+          || request.auth.uid == resource.data.ownerUid
+        );
+    }
+
+    match /bands/{bandId} {
+      allow read: if isMember();
+      allow create: if canCreate() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if canUpdate();
+      // Deletions are soft (deleted = true); hard deletes only by the owner.
+      allow delete: if isMember() && request.auth.uid == resource.data.ownerUid;
+    }
+
+    match /songs/{songId} {
+      allow read: if isMember();
+      allow create: if canCreate() && request.resource.data.bandId is string;
+      allow update: if canUpdate();
+      allow delete: if isMember() && request.auth.uid == resource.data.ownerUid;
+    }
+
+    match /sections/{sectionId} {
+      allow read: if isMember();
+      allow create: if canCreate();
+      allow update: if canUpdate();
+      allow delete: if isMember() && request.auth.uid == resource.data.ownerUid;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
