@@ -18,7 +18,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.GraphicEq
+import com.bortho.sona.ui.common.SonaIcons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -89,7 +89,7 @@ fun BandsScreen(onOpenBand: (Long) -> Unit, onTuner: () -> Unit, onSettings: () 
                     AnimatedVisibility(sync.account != null, enter = fadeIn(motion.defaultEffectsSpec()), exit = fadeOut(motion.fastEffectsSpec())) {
                         IconButton(onClick = onSettings, shapes = IconButtonDefaults.shapes()) { CloudStatusIcon(sync) }
                     }
-                    ActionIcon(Icons.Default.GraphicEq, "Accordatore", onClick = onTuner)
+                    ActionIcon(SonaIcons.TuningFork, "Accordatore", onClick = onTuner)
                     ActionIcon(Icons.Default.Settings, "Impostazioni", onClick = onSettings)
                 },
                 scrollBehavior = scrollBehavior,

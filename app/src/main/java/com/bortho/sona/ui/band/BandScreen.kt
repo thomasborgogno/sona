@@ -1,5 +1,18 @@
 package com.bortho.sona.ui.band
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.animateFloatingActionButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.DpOffset
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,7 +49,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.GraphicEq
+import com.bortho.sona.ui.common.SonaIcons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Psychology
@@ -53,7 +66,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MediumExtendedFloatingActionButton
-import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.TopAppBarDefaults
@@ -156,6 +168,9 @@ fun BandScreen(
     var deleting by remember { mutableStateOf<SongEntity?>(null) }
     var focusDialog by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    // Reordering is rare: drag handles only appear in this mode, entered from the top bar menu.
+    var reordering by rememberSaveable { mutableStateOf(false) }
+    BackHandler(reordering) { reordering = false }
 
     // Local copy for smooth drag & drop; persisted on drop.
     var order by remember { mutableStateOf(songs) }
@@ -170,17 +185,30 @@ fun BandScreen(
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) vm.import(uris) }
 
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            MediumFlexibleTopAppBar(
-                title = { Text(band?.name ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = { BackButton(onBack) },
+            // Single-line bar: the band name stays next to the back button instead of taking a second row.
+            TopAppBar(
+                title = {
+                    val motion = MaterialTheme.motionScheme
+                    AnimatedContent(reordering, transitionSpec = { fadeIn(motion.defaultEffectsSpec()).togetherWith(fadeOut(motion.fastEffectsSpec())) }, label = "title") { r ->
+                        Text(if (r) "Riordina i brani" else band?.name ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                },
+                navigationIcon = { if (reordering) ActionIcon(Icons.Default.Close, "Fine riordino") { reordering = false } else BackButton(onBack) },
                 actions = {
-                    ActionIcon(Icons.Default.GraphicEq, "Accordatore", onClick = onTuner)
+                    if (reordering) {
+                        TextButton(onClick = { reordering = false }, shapes = ButtonDefaults.shapes()) { Text("Fine") }
+                        return@TopAppBar
+                    }
+                    ActionIcon(SonaIcons.TuningFork, "Accordatore", onClick = onTuner)
                     ActionIcon(Icons.Default.MoreVert, "Altro") { menu = true }
                     DropdownMenu(menu, { menu = false }, shape = MaterialTheme.shapes.large, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                        if (songs.size > 1) {
+                            DropdownMenuItem(text = { Text("Riordina brani") }, leadingIcon = { Icon(Icons.Default.SwapVert, null) }, onClick = { menu = false; reordering = true })
+                        }
                         DropdownMenuItem(text = { Text("Impostazioni band") }, leadingIcon = { Icon(Icons.Default.Settings, null) }, onClick = { menu = false; editingBand = true })
                         // Audio of songs that is only (or newer) in the cloud.
                         if (signedIn && songs.any { it.needsDownload() }) {
@@ -199,6 +227,7 @@ fun BandScreen(
                 icon = { Icon(Icons.Default.Add, null) },
                 onClick = { picker.launch(arrayOf("audio/*", "video/*")) },
                 expanded = listState.firstVisibleItemIndex == 0,
+                modifier = Modifier.animateFloatingActionButton(visible = !reordering, alignment = Alignment.BottomEnd),
             )
         },
     ) { padding ->
@@ -249,10 +278,11 @@ fun BandScreen(
                         song = song,
                         difficult = sections.count { it.songId == song.id && it.difficult },
                         elevated = dragging,
+                        reordering = reordering,
                         handle = {
                             Icon(
                                 Icons.Default.DragHandle, "Trascina",
-                                modifier = Modifier.draggableHandle(onDragStopped = { vm.reorder(order.map { it.id }) }).padding(8.dp),
+                                modifier = Modifier.draggableHandle(onDragStopped = { vm.reorder(order.map { it.id }) }).padding(12.dp),
                             )
                         },
                         // A song only in the cloud opens too: the song screen downloads its audio first.
@@ -298,6 +328,7 @@ private fun SongRow(
     song: SongEntity,
     difficult: Int,
     elevated: Boolean,
+    reordering: Boolean,
     handle: @Composable () -> Unit,
     onClick: () -> Unit,
     onPlayFrom: () -> Unit,
@@ -308,14 +339,18 @@ private fun SongRow(
     onDownload: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
     val motion = MaterialTheme.motionScheme
     // Lifting a song for drag & drop raises it smoothly.
     val container by animateColorAsState(
         if (elevated) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainer, motion.fastEffectsSpec(), label = "dragColor",
     )
     val elevation by animateDpAsState(if (elevated) 8.dp else 0.dp, motion.fastSpatialSpec(), label = "dragElevation")
+    // Long press opens the song's actions (no "⋮" button): rename, delete, show from here...
+    Box {
     SegmentedListItem(
-        onClick = onClick,
+        onClick = { if (!reordering) onClick() },
+        onLongClick = if (reordering) null else ({ haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true }),
         shapes = ListItemDefaults.segmentedShapes(index - 1, count),
         colors = ListItemDefaults.segmentedColors(containerColor = container),
         elevation = ListItemDefaults.elevation(elevation = elevation),
@@ -365,28 +400,28 @@ private fun SongRow(
                 AnimatedVisibility(song.canDownload(), enter = fadeIn(motion.defaultEffectsSpec()), exit = fadeOut(motion.fastEffectsSpec())) {
                     ActionIcon(Icons.Default.CloudDownload, "Scarica l'audio", onClick = onDownload)
                 }
-                Box {
-                    ActionIcon(Icons.Default.MoreVert, "Azioni") { menu = true }
-                    DropdownMenu(menu, { menu = false }, shape = MaterialTheme.shapes.large, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                        if (song.status == SongStatus.READY) DropdownMenuItem(text = { Text("Show da qui") }, leadingIcon = { Icon(Icons.Default.PlayArrow, null) }, onClick = { menu = false; onPlayFrom() })
-                        if (song.status == SongStatus.READY && song.needsDownload()) {
-                            DropdownMenuItem(text = { Text("Scarica audio aggiornato") }, leadingIcon = { Icon(Icons.Default.CloudDownload, null) }, onClick = { menu = false; onDownload() })
-                        }
-                        DropdownMenuItem(text = { Text("Rinomina") }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { menu = false; onRename() })
-                        if (song.status == SongStatus.READY || song.status == SongStatus.ERROR) {
-                            DropdownMenuItem(text = { Text("Rielabora separazione") }, leadingIcon = { Icon(Icons.Default.Refresh, null) }, onClick = { menu = false; onReprocess() })
-                        }
-                        if (song.status == SongStatus.QUEUED || song.status == SongStatus.PROCESSING) {
-                            DropdownMenuItem(text = { Text("Annulla elaborazione") }, leadingIcon = { Icon(Icons.Default.Close, null) }, onClick = { menu = false; onCancel() })
-                        }
-                        DropdownMenuItem(text = { Text("Elimina") }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { menu = false; onDelete() })
-                    }
+                AnimatedVisibility(reordering, enter = fadeIn(motion.defaultEffectsSpec()) + expandHorizontally(motion.defaultSpatialSpec()), exit = fadeOut(motion.fastEffectsSpec()) + shrinkHorizontally(motion.fastSpatialSpec())) {
+                    handle()
                 }
-                handle()
             }
         },
     ) {
         Text(song.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    DropdownMenu(menu, { menu = false }, offset = DpOffset(56.dp, 0.dp), shape = MaterialTheme.shapes.large, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        if (song.status == SongStatus.READY) DropdownMenuItem(text = { Text("Show da qui") }, leadingIcon = { Icon(Icons.Default.PlayArrow, null) }, onClick = { menu = false; onPlayFrom() })
+        if (song.status == SongStatus.READY && song.needsDownload()) {
+            DropdownMenuItem(text = { Text("Scarica audio aggiornato") }, leadingIcon = { Icon(Icons.Default.CloudDownload, null) }, onClick = { menu = false; onDownload() })
+        }
+        DropdownMenuItem(text = { Text("Rinomina") }, leadingIcon = { Icon(Icons.Default.Edit, null) }, onClick = { menu = false; onRename() })
+        if (song.status == SongStatus.READY || song.status == SongStatus.ERROR) {
+            DropdownMenuItem(text = { Text("Rielabora separazione") }, leadingIcon = { Icon(Icons.Default.Refresh, null) }, onClick = { menu = false; onReprocess() })
+        }
+        if (song.status == SongStatus.QUEUED || song.status == SongStatus.PROCESSING) {
+            DropdownMenuItem(text = { Text("Annulla elaborazione") }, leadingIcon = { Icon(Icons.Default.Close, null) }, onClick = { menu = false; onCancel() })
+        }
+        DropdownMenuItem(text = { Text("Elimina") }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { menu = false; onDelete() })
+    }
     }
 }
 

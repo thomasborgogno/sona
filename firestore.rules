@@ -64,6 +64,11 @@ service cloud.firestore {
       allow delete: if isMember() && request.auth.uid == resource.data.ownerUid;
     }
 
+    // Personal profile (e.g. the MVSEP API token): only its own user can read or write it.
+    match /users/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

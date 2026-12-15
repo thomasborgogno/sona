@@ -174,7 +174,7 @@ fun SettingsScreen(onBack: () -> Unit, vm: SettingsViewModel = hiltViewModel()) 
             }
 
             SettingsGroup("MVSEP") {
-                Text("Serve per separare chitarra solista e ritmica. Il token si trova nel tuo profilo su mvsep.com. I brani vengono caricati sul servizio MVSEP.",
+                Text("Serve per separare chitarra solista e ritmica. Il token si trova nel tuo profilo su mvsep.com. I brani vengono caricati sul servizio MVSEP. Con l'account attivo il token è salvato nel tuo profilo cloud, come conteggio, accordatore e speed trainer.",
                     style = MaterialTheme.typography.bodyMedium)
                 OutlinedTextField(token, { token = it }, label = { Text("API token") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
                 FilledTonalButton(enabled = token != s.mvsepToken, onClick = { vm.saveToken(token) }, shapes = ButtonDefaults.shapes()) { Text("Salva token") }

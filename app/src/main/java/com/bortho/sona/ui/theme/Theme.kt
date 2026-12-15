@@ -19,14 +19,15 @@ private val colors = darkColorScheme(
     primaryContainer = Color(0xFF4A3500),
     onPrimaryContainer = Color(0xFFFFDFA0),
     inversePrimary = Color(0xFF7A5900),
-    secondary = Color(0xFF80CBC4),
-    onSecondary = Color(0xFF00201D),
-    secondaryContainer = Color(0xFF1F4D49),
-    onSecondaryContainer = Color(0xFFA6F2EA),
-    tertiary = Color(0xFFEF9A9A),
-    onTertiary = Color(0xFF3B0A0A),
-    tertiaryContainer = Color(0xFF5C1F1F),
-    onTertiaryContainer = Color(0xFFFFDAD6),
+    // Amber only: secondary and tertiary are softer/deeper ambers instead of other hues (no teal or pink accents).
+    secondary = Color(0xFFFFD27A),
+    onSecondary = Color(0xFF2A1F00),
+    secondaryContainer = Color(0xFF3A2C08),
+    onSecondaryContainer = Color(0xFFFFE2A8),
+    tertiary = Color(0xFFFFB74D),
+    onTertiary = Color(0xFF2E1800),
+    tertiaryContainer = Color(0xFF4A2F00),
+    onTertiaryContainer = Color(0xFFFFDDB3),
     background = Color.Black,
     onBackground = Color(0xFFECE6DD),
     surface = Color.Black,
@@ -46,9 +47,11 @@ private val colors = darkColorScheme(
 )
 
 /** Colours cycled by section name, so equal names (e.g. every "Ritornello") share a colour. */
+// Section colours stay in the amber family (lemon to burnt orange, plus a warm grey) so the app keeps a single hue,
+// while neighbouring sections are still told apart by lightness.
 val sectionPalette = listOf(
-    Color(0xFF5C6BC0), Color(0xFF26A69A), Color(0xFFEF6C00), Color(0xFFAB47BC),
-    Color(0xFF66BB6A), Color(0xFFEC407A), Color(0xFF29B6F6), Color(0xFF8D6E63),
+    Color(0xFFFFC107), Color(0xFFB8860B), Color(0xFFFFE082), Color(0xFFE65100),
+    Color(0xFFFFA000), Color(0xFF8D7B5A), Color(0xFFFFD54F), Color(0xFFC77800),
 )
 
 fun sectionColor(name: String): Color = sectionPalette[(name.lowercase().trim().hashCode() and 0x7fffffff) % sectionPalette.size]

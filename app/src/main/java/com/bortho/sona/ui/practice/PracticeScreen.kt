@@ -68,7 +68,6 @@ import com.bortho.sona.ui.common.KeepScreenOn
 import com.bortho.sona.ui.common.PlayPauseIcon
 import com.bortho.sona.ui.common.connectedButtonShapes
 import com.bortho.sona.ui.song.rememberSmoothPosition
-import com.bortho.sona.ui.theme.sectionColor
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 
@@ -264,7 +263,7 @@ private fun NowPlaying(s: PlayerState, mode: PlayMode) {
             Text(h.title, style = MaterialTheme.typography.headlineLargeEmphasized, textAlign = TextAlign.Center)
             if (h.section != null) {
                 Spacer(Modifier.height(8.dp))
-                Text(h.section, style = MaterialTheme.typography.headlineMediumEmphasized, color = sectionColor(h.section), textAlign = TextAlign.Center)
+                Text(h.section, style = MaterialTheme.typography.headlineMediumEmphasized, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center)
             }
         }
     }
@@ -283,7 +282,7 @@ private fun NowPlaying(s: PlayerState, mode: PlayMode) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 if (name != null) {
                     Spacer(Modifier.height(8.dp))
-                    Text(name, style = MaterialTheme.typography.headlineMediumEmphasized, color = sectionColor(name))
+                    Text(name, style = MaterialTheme.typography.headlineMediumEmphasized, color = MaterialTheme.colorScheme.primary)
                 }
             }
         }
