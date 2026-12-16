@@ -45,7 +45,28 @@ enum class PlayMode { IDLE, SINGLE, SHOW, FOCUS, REVIEW }
 data class Segment(
     val songId: Long, val songTitle: String, val sectionId: Long, val sectionName: String,
     val startMs: Long, val sectionStartMs: Long, val sectionEndMs: Long, val endMs: Long,
+    /** Every section played by this segment: consecutive selected sections of a song are joined into one. */
+    val sectionIds: List<Long> = listOf(sectionId),
 )
+
+/**
+ * Groups the selected section indices of a song into runs of consecutive sections ([1, 2, 4] -> [1..2, 4..4]):
+ * each run is studied as one stretch, with one pre-roll before it and one post-roll after it.
+ */
+fun consecutiveRuns(indices: List<Int>): List<IntRange> {
+    val out = mutableListOf<IntRange>()
+    for (i in indices.sorted()) {
+        val last = out.lastOrNull()
+        if (last != null && i == last.last + 1) out[out.lastIndex] = last.first..i else out += i..i
+    }
+    return out
+}
+
+/** Name of a run of sections: "Strofa", "Strofa + Ritornello", "Strofa → Bridge (4 sezioni)". */
+fun runName(names: List<String>): String = when {
+    names.size <= 3 -> names.joinToString(" + ")
+    else -> "${names.first()} → ${names.last()} (${names.size} sezioni)"
+}
 
 /**
  * One step of a study session (a setlist song in show mode, a segment in focus/review), for the step bars.
@@ -167,13 +188,18 @@ class PlayerController @Inject constructor(
         playSegment(0)
     }
 
-    /** Smart review: difficult sections due for review first, weakest first; the user rates each one. */
+    /**
+     * Smart review: difficult sections due for review first, weakest first; the user rates each segment (a run of
+     * consecutive due sections is one segment, and its rating goes to all of them).
+     */
     fun startReview(bandId: Long) = startMode(PlayMode.REVIEW) {
         val now = System.currentTimeMillis()
-        val all = buildSegments(bandId) { it.difficult }
+        val anyDue = repo.bandSections(bandId).any { it.difficult && it.srsDueAt <= now }
+        val all = buildSegments(bandId) { it.difficult && (!anyDue || it.srsDueAt <= now) }
         val sections = repo.bandSections(bandId).associateBy { it.id }
-        val due = all.filter { (sections[it.sectionId]?.srsDueAt ?: 0) <= now }.ifEmpty { all }
-        segments = due.sortedWith(compareBy({ sections[it.sectionId]?.mastery ?: 0 }, { sections[it.sectionId]?.srsDueAt ?: 0 }))
+        fun weakest(seg: Segment) = seg.sectionIds.minOf { sections[it]?.mastery ?: 0 }
+        fun earliestDue(seg: Segment) = seg.sectionIds.minOf { sections[it]?.srsDueAt ?: 0 }
+        segments = all.sortedWith(compareBy({ weakest(it) }, { earliestDue(it) }))
         if (segments.isEmpty()) return@startMode fail(if (skippedCloudSongs > 0) NO_LOCAL_AUDIO else "Nessuna sezione difficile da ripassare")
         publishSegmentSteps(bandId)
         _state.update { it.copy(notice = skippedNotice(skippedCloudSongs)) }
@@ -278,7 +304,7 @@ class PlayerController @Inject constructor(
     /** Review rating for the current segment: 0 = da rifare, 1 = incerta, 2 = sicura. */
     fun rate(rating: Int) = scope.launch {
         val seg = _state.value.segment ?: return@launch
-        repo.bandSections(_state.value.bandId ?: return@launch).firstOrNull { it.id == seg.sectionId }?.let { repo.rateSection(it, rating) }
+        repo.bandSections(_state.value.bandId ?: return@launch).filter { it.id in seg.sectionIds }.forEach { repo.rateSection(it, rating) }
         _state.update { it.copy(awaitingRating = false) }
         if (_state.value.segmentIndex + 1 < segments.size) playSegment(_state.value.segmentIndex + 1)
         else _state.update { it.copy(finished = true) }
@@ -457,12 +483,14 @@ class PlayerController @Inject constructor(
         for (song in all.filter { it.status == SongStatus.READY }) {
             val list = sections[song.id].orEmpty()
             val beats = song.beats()
-            list.forEachIndexed { i, sec ->
-                if (!filter(sec)) return@forEachIndexed
-                val start = beats.barsBefore(sec.startMs, b.prerollBars)
-                val sectionEnd = list.endOf(i, song.durationMs)
-                val end = beats.barsAfter(sectionEnd, b.postrollBars, song.durationMs)
-                out += Segment(song.id, song.title, sec.id, sec.name, start, sec.startMs, sectionEnd, end)
+            // Consecutive selected sections play as one stretch: no pre/post-roll in between.
+            for (run in consecutiveRuns(list.indices.filter { filter(list[it]) })) {
+                val first = list[run.first]
+                val start = beats.barsBefore(first.startMs, b.prerollBars)
+                val runEnd = list.endOf(run.last, song.durationMs)
+                val end = beats.barsAfter(runEnd, b.postrollBars, song.durationMs)
+                val ids = run.map { list[it].id }
+                out += Segment(song.id, song.title, first.id, runName(run.map { list[it].name }), start, first.startMs, runEnd, end, ids)
             }
         }
         return out
