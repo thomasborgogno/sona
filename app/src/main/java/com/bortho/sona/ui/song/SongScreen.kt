@@ -170,6 +170,7 @@ fun SongScreen(songId: Long, onBack: () -> Unit, vm: SongViewModel = hiltViewMod
                     ActionIcon(Icons.Default.MoreVert, "Altro") { menu = true }
                     DropdownMenu(menu, { menu = false }, shape = MaterialTheme.shapes.large, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
                         DropdownMenuItem(text = { Text("Rinomina") }, onClick = { menu = false; sheet = "rename" })
+                        DropdownMenuItem(text = { Text("Tempo e battute (metronomo)") }, onClick = { menu = false; sheet = "grid" })
                         DropdownMenuItem(text = { Text("Nota e pausa per lo show") }, onClick = { menu = false; sheet = "transition" })
                     }
                 },
@@ -236,6 +237,7 @@ fun SongScreen(songId: Long, onBack: () -> Unit, vm: SongViewModel = hiltViewMod
     val sheetColor = MaterialTheme.colorScheme.surfaceContainerHigh
     when (sheet) {
         "mixer" -> ModalBottomSheet(onDismissRequest = { sheet = null }, containerColor = sheetColor) { song?.let { MixerSheet(it, vm) } }
+        "grid" -> ModalBottomSheet(onDismissRequest = { sheet = null }, containerColor = sheetColor) { song?.let { GridSheet(it, vm) } }
         "inear" -> ModalBottomSheet(onDismissRequest = { sheet = null }, containerColor = sheetColor) { song?.let { InEarSheet(it, vm) } }
         "rename" -> song?.let { s -> TextInputDialog("Rinomina brano", s.title, onDismiss = { sheet = null }) { t -> vm.updateSong { it.copy(title = t.trim()) }; sheet = null } }
         "transition" -> song?.let { TransitionDialog(it, band, onDismiss = { sheet = null }) { note, pause -> vm.updateSong { s -> s.copy(transitionNote = note, customPauseSec = pause) }; sheet = null } }

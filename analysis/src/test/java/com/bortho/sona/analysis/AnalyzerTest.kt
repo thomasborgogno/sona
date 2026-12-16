@@ -86,6 +86,25 @@ class AnalyzerTest {
         checkBeats(beats, analyze(s))
     }
 
+    /** Tapped tempo: the beats lock onto the audio and follow the drift, at the tapped metric level. */
+    @Test fun trackBeatsAroundTappedTempo() = runTest(timeout = 2.minutes) {
+        val s = Synth(66.0, seed = 7)
+        s.noise(0.002)
+        val beats = rampBeats(1.5, 128, 118.0, 124.0)
+        band(s, beats, listOf(G, D, Em, C))
+        val pcm = s.write(tmp.newFile())
+        fun matched(det: List<Long>, truth: List<Double>) = truth.count { t -> det.any { abs(it / 1000.0 - t) <= 0.020 } }
+
+        val full = DefaultAudioAnalyzer().trackBeats(pcm, 121.0)
+        val inner = beats.toList().subList(4, beats.size - 4)
+        assertTrue("matched ${matched(full, inner)}/${inner.size}", matched(full, inner) >= inner.size * 0.9)
+
+        // Tapping half notes: one beat every two, still on the audio.
+        val half = DefaultAudioAnalyzer().trackBeats(pcm, 60.5)
+        assertTrue("half count ${half.size}", half.size in beats.size / 2 - 4..beats.size / 2 + 4)
+        assertTrue("half matched ${matched(half, inner)}", matched(half, inner) >= inner.size / 2 * 0.85)
+    }
+
     @Test fun keyMajor() = runTest(timeout = 2.minutes) {
         val s = Synth(40.0, seed = 3)
         val beats = rampBeats(0.5, 76, 120.0, 120.0)

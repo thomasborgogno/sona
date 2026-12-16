@@ -134,6 +134,9 @@ class PlayerController @Inject constructor(
      */
     val position: StateFlow<Long> = _position.asStateFlow()
 
+    /** Playback position right now (song ms), read from the engine: for timing taps. */
+    fun exactPositionMs(): Long = framesToMs(engine.positionFrames)
+
     private var ticker: Job? = null
     private var observer: Job? = null
     private var modeJob: Job? = null

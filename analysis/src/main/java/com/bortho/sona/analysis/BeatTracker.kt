@@ -16,7 +16,8 @@ internal object BeatTracker {
 
     class Result(val beatFrames: DoubleArray, val globalPeriod: Double)
 
-    fun track(onset: FloatArray, frameRate: Double, check: () -> Unit): Result {
+    /** [periodHint]: beat period in frames when the tempo is known (tapped); otherwise estimated. */
+    fun track(onset: FloatArray, frameRate: Double, check: () -> Unit, periodHint: Double? = null): Result {
         val n = onset.size
         if (n < frameRate * 4) return Result(DoubleArray(0), frameRate * 0.5)
         // normalize by std
@@ -29,7 +30,7 @@ internal object BeatTracker {
         val sd = sqrt(v2 / n).takeIf { it > 1e-9 } ?: return Result(DoubleArray(0), frameRate * 0.5)
         for (i in 0 until n) o[i] = onset[i] / sd
 
-        val period = globalPeriod(o, frameRate)
+        val period = periodHint ?: globalPeriod(o, frameRate)
         check()
         val local = localPeriods(o, period, frameRate, check)
         check()

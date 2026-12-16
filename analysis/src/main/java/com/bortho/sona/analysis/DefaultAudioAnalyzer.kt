@@ -49,6 +49,19 @@ class DefaultAudioAnalyzer : AudioAnalyzer {
             AnalysisResult(beats, (bpm * 10).roundToInt() / 10.0, key, sections)
         }
 
+    override suspend fun trackBeats(pcm: PcmFile, bpm: Double, onProgress: (Float) -> Unit): List<Long> =
+        withContext(Dispatchers.Default) {
+            val ctx = coroutineContext
+            val check = { ctx.ensureActive() }
+            onProgress(0f)
+            val x = readMonoDecimated(pcm, DECIMATION, check) { onProgress(0.4f * it) }
+            val spec = computeSpectralFeatures(x, SAMPLE_RATE / DECIMATION, check) { onProgress(0.4f + 0.5f * it) }
+            val period = 60.0 / bpm.coerceIn(30.0, 300.0) * spec.frameRate
+            val res = BeatTracker.track(spec.onset, spec.frameRate, check, periodHint = period)
+            onProgress(1f)
+            res.beatFrames.map { (spec.frameTime(it) * 1000).roundToLong().coerceAtLeast(0) }
+        }
+
     private fun estimateKey(f: BeatFeatures, c: ChromaFeatures): String? {
         val g = DoubleArray(12)
         if (f.chroma.isNotEmpty()) {

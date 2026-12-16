@@ -23,6 +23,12 @@ data class AnalysisResult(
 interface AudioAnalyzer {
     /** Analyzes the live mix (stereo or mono 48 kHz PCM). CPU heavy: call off the main thread. */
     suspend fun analyze(mix: PcmFile, onProgress: (Float) -> Unit = {}): AnalysisResult
+
+    /**
+     * Re-tracks the beats of [pcm] around a known tempo ([bpm], e.g. tapped by the user): the beats lock onto the
+     * audio onsets and follow slow tempo drift. Returns the beat times (ms), empty if nothing could be tracked.
+     */
+    suspend fun trackBeats(pcm: PcmFile, bpm: Double, onProgress: (Float) -> Unit = {}): List<Long> = emptyList()
 }
 
 /** [offsetMs]: song time at which click-track time 0 plays (may be negative). [confidence] 0..1. */

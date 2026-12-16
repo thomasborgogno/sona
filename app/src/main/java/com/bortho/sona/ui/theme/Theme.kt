@@ -47,14 +47,30 @@ private val colors = darkColorScheme(
 )
 
 /** Colours cycled by section name, so equal names (e.g. every "Ritornello") share a colour. */
-// Section colours stay in the amber family (lemon to burnt orange, plus a warm grey) so the app keeps a single hue,
-// while neighbouring sections are still told apart by lightness.
-val sectionPalette = listOf(
-    Color(0xFFFFC107), Color(0xFFB8860B), Color(0xFFFFE082), Color(0xFFE65100),
-    Color(0xFFFFA000), Color(0xFF8D7B5A), Color(0xFFFFD54F), Color(0xFFC77800),
+// Section colours: clearly different hues, so the parts of a song are told apart at a glance on the timeline.
+// The usual section types always get the same colour (every "Ritornello" is red, in every song); other names get one
+// of the remaining hues from their name.
+private val sectionTypes = listOf(
+    listOf("intro") to Color(0xFF4FC3F7),                                   // sky blue
+    listOf("pre-rit", "prerit", "pre rit", "pre-chorus", "prechorus", "pre chorus") to Color(0xFFFF9800), // orange
+    listOf("strofa", "verse", "verso") to Color(0xFFFFD54F),                 // amber
+    listOf("ritornello", "chorus", "refrain", "rit.") to Color(0xFFFF5252),  // red
+    listOf("bridge", "ponte", "special") to Color(0xFFB388FF),               // violet
+    listOf("assolo", "solo") to Color(0xFF00E5FF),                           // cyan
+    listOf("interludio", "interlude", "break", "stacco", "riff") to Color(0xFFF06292), // pink
+    listOf("finale", "outro", "coda", "fine") to Color(0xFF7986CB),          // indigo
 )
 
-fun sectionColor(name: String): Color = sectionPalette[(name.lowercase().trim().hashCode() and 0x7fffffff) % sectionPalette.size]
+val sectionPalette = listOf(
+    Color(0xFFA1887F), Color(0xFFFFAB91), Color(0xFF90A4AE), Color(0xFFCE93D8),
+    Color(0xFF80DEEA), Color(0xFFE6EE9C),
+)
+
+fun sectionColor(name: String): Color {
+    val n = name.lowercase().trim()
+    sectionTypes.firstOrNull { (keys, _) -> keys.any { n.startsWith(it) || n.contains(" $it") } }?.let { return it.second }
+    return sectionPalette[(n.trimEnd { it.isDigit() || it == ' ' }.hashCode() and 0x7fffffff) % sectionPalette.size]
+}
 
 /** Material 3 Expressive: expressive motion (spring-based) and the expressive component shapes. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
