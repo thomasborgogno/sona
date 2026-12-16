@@ -32,3 +32,10 @@ Thread setup (count, pinning to the big cores) lives outside the vendored code i
 Model weights are not vendored: `DemucsModelManager` downloads
 `ggml-model-htdemucs-6s-f16.bin` (54 855 129 bytes) from
 https://huggingface.co/datasets/Retrobear/demucs.cpp (converted from Meta's `htdemucs_6s`, MIT).
+
+## opus
+
+[libopus](https://github.com/xiph/opus) v1.5.2 (tag `v1.5.2`, commit ddbe483), BSD 3-clause (see `opus/COPYING`).
+Unmodified; `.git`, `.github`, `tests`, `doc`, `training` and `dnn/torch` removed. Built static (float, no DNN
+features) into `libsona_demucs.so` and used only to decode our own Ogg Opus stems for the playback cache
+(`sona_opus_jni.cpp`), because the platform decoder is far too slow on some devices.

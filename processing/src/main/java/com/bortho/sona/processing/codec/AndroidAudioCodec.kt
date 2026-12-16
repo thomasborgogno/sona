@@ -14,6 +14,8 @@ import com.bortho.sona.processing.pcm.PcmWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -36,6 +38,14 @@ class AndroidAudioCodec(private val context: Context) : AudioCodec {
 
     override suspend fun decodeToPcm(source: Uri, out: File, forceStereo: Boolean, onProgress: (Float) -> Unit): PcmFile =
         withContext(Dispatchers.IO) {
+            // Our own stems (.ogg Opus): libopus in-process, much faster than the platform decoder on some devices.
+            val path = source.path
+            if ((source.scheme == null || source.scheme == "file") && path != null && path.endsWith(".ogg", ignoreCase = true)) {
+                MediaDecoding.decodeOggFast(File(path), out, forceStereo)?.let {
+                    onProgress(1f)
+                    return@withContext it
+                }
+            }
             val extractor = MediaExtractor()
             try {
                 when (source.scheme) {
@@ -160,6 +170,75 @@ object MediaDecoding {
             codec.release()
         }
         return PcmFile(out, outChannels)
+    }
+
+    /** Frames libopus output must move to match the platform decoder; null = not measured yet, [NO_FAST] = unusable. */
+    @Volatile private var libopusShift: Int? = null
+    private val shiftLock = Mutex()
+    private const val NO_FAST = Int.MIN_VALUE
+
+    /**
+     * Decodes one of our Ogg Opus files with libopus, sample-aligned with the platform decoder (the encoder's
+     * calibration and every file already stored assume its timing). Null when the fast path can't be used: the
+     * caller then decodes with MediaCodec.
+     */
+    suspend fun decodeOggFast(ogg: File, out: File, forceStereo: Boolean): PcmFile? {
+        if (!OpusNative.isAvailable) return null
+        val dir = out.absoluteFile.parentFile ?: File(".")
+        val shift = libopusShift ?: shiftLock.withLock { libopusShift ?: measureLibopusShift(dir).also { libopusShift = it } }
+        if (shift == NO_FAST) return null
+        val (_, channels) = OpusNative.decode(ogg, out, forceStereo, shift) ?: return null
+        return PcmFile(out, channels)
+    }
+
+    /** Encodes a click once and decodes it both ways: the difference of where the click lands is the shift. */
+    private suspend fun measureLibopusShift(dir: File): Int {
+        val clickAt = 9_600
+        val frames = 24_000
+        val src = File(dir, ".opusfast.pcm"); val ogg = File(dir, ".opusfast.ogg")
+        val viaPlatform = File(dir, ".opusfast_p.pcm"); val viaLibopus = File(dir, ".opusfast_l.pcm")
+        return try {
+            val click = calibrationClick()
+            PcmWriter(src, 1).use { w ->
+                val buf = FloatArray(frames)
+                click.copyInto(buf, clickAt)
+                w.writeFloats(buf, frames)
+            }
+            encodeOpusRaw(PcmFile(src, 1), ogg, 64_000, 0, 0) {}
+            val ex = MediaExtractor()
+            val platform = try {
+                ex.setDataSource(ogg.path)
+                decode(ex, viaPlatform, false) {}
+            } finally {
+                ex.release()
+            }
+            val (libFrames, _) = OpusNative.decode(ogg, viaLibopus, false, 0) ?: return NO_FAST
+            val p = clickPosition(platform, click)
+            val l = clickPosition(PcmFile(viaLibopus, 1), click, libFrames.toInt())
+            val shift = l - p
+            Log.i(TAG, "libopus vs platform decoder: $shift frames")
+            if (p < 0 || l < 0 || kotlin.math.abs(shift) > 4_000) NO_FAST else shift
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w(TAG, "libopus alignment check failed: using MediaCodec", e)
+            NO_FAST
+        } finally {
+            src.delete(); ogg.delete(); viaPlatform.delete(); viaLibopus.delete()
+        }
+    }
+
+    private fun calibrationClick() = FloatArray(48) { (0.8 * Math.sin(Math.PI * it / 47)).toFloat() }
+
+    /** Frame where [click] best matches the mono [pcm] (-1 if none). */
+    private fun clickPosition(pcm: PcmFile, click: FloatArray, frames: Int = pcm.frames.toInt()): Int {
+        val y = com.bortho.sona.processing.pcm.PcmRandomAccess.readFloats(pcm.file, 1, 0, frames)
+        var best = Double.NEGATIVE_INFINITY; var bestPos = -1
+        for (p in 0 until y.size - click.size) {
+            var s = 0.0
+            for (i in click.indices) s += click[i] * y[p + i]
+            if (s > best) { best = s; bestPos = p }
+        }
+        return bestPos
     }
 
     /**
